@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python-tests:
+    name: Python pipeline & economy tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: python_tools/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r python_tools/requirements.txt
+
+      - name: Regenerate data exports
+        run: python -m python_tools.data_pipeline.export
+
+      - name: Run pytest
+        run: python -m pytest python_tools/tests -q
+
+      - name: Smoke-run economy simulation
+        run: python -m python_tools.economy_sim.simulate --days 5 --players 10 --mc 1
+
+      - name: Upload simulation output
+        uses: actions/upload-artifact@v4
+        with:
+          name: economy-sim-output
+          path: python_tools/economy_sim/out/
+
+  godot-validation:
+    name: Godot headless validation
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Import project headlessly
+        run: godot --headless --path godot_project --import --quit
+
+      - name: Check project loads
+        run: godot --headless --path godot_project --quit-after 60
