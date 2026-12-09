@@ -199,3 +199,91 @@ class TestToolTiers:
                     ToolTierDef(id="b", name="B", tier_level=2, mining_power=3.0),
                 ],
             )
+
+
+# ---------------------------------------------------------------------------
+# Tool-tier & mine-floor progression (Phase 6 simulator v2)
+# ---------------------------------------------------------------------------
+
+
+def _build_test_db_with_tiers() -> GameDatabase:
+    base_db = build_default_database()
+    if getattr(base_db, "tool_tiers", None):
+        return base_db
+
+    # Sandaran jika skema semasa belum mempunyai medan tool_tiers secara lalai
+    from python_tools.data_pipeline.schemas import ToolTierDef
+
+    data = base_db.model_dump()
+    data["tool_tiers"] = [
+        ToolTierDef(
+            id="rusty_pickaxe", name="Rusty Pickaxe", tier_level=1,
+            mining_power=2.0, stamina_discount=0.0,
+            upgrade_cost_cash=0.0, required_materials=[],
+        ).model_dump(mode="json"),
+        ToolTierDef(
+            id="copper_pickaxe", name="Copper Pickaxe", tier_level=2,
+            mining_power=3.5, stamina_discount=0.10,
+            upgrade_cost_cash=120.0,
+            required_materials=[RecipeIngredient(item_id="copper_bar", quantity=2)],
+        ).model_dump(mode="json"),
+        ToolTierDef(
+            id="iron_pickaxe", name="Iron Pickaxe", tier_level=3,
+            mining_power=5.5, stamina_discount=0.22,
+            upgrade_cost_cash=320.0,
+            required_materials=[RecipeIngredient(item_id="iron_bar", quantity=2)],
+        ).model_dump(mode="json"),
+        ToolTierDef(
+            id="gold_pickaxe", name="Gold Pickaxe", tier_level=4,
+            mining_power=8.5, stamina_discount=0.35,
+            upgrade_cost_cash=750.0,
+            required_materials=[RecipeIngredient(item_id="gold_bar", quantity=2)],
+        ).model_dump(mode="json"),
+    ]
+    return GameDatabase.model_validate(data)
+
+
+def test_tool_tiers_and_mine_floor_progression():
+    db = _build_test_db_with_tiers()
+    cfg = SimConfig(
+        days=30,
+        max_mine_floor=3,
+        auto_upgrade_tools=True,
+        reserve_bars_for_upgrade=2,
+        seed=77,
+    )
+    df = simulate_single_run(db, cfg)
+
+    assert {"tool_tier", "tier_level", "mine_floor", "upgraded_today"}.issubset(df.columns)
+    assert df["tier_level"].iloc[0] == 1
+    assert df["mine_floor"].iloc[0] == 1
+    assert df["tier_level"].max() >= 2
+    assert df["mine_floor"].max() >= 2
+    assert df["mine_floor"].between(1, 3).all()
+    assert int(df["upgraded_today"].sum()) >= 1
+
+
+def test_auto_upgrade_toggle_affects_tier_and_floor():
+    db = _build_test_db_with_tiers()
+    cfg_no_upgrade = SimConfig(
+        days=20,
+        max_mine_floor=3,
+        auto_upgrade_tools=False,
+        seed=88,
+    )
+    df_no_upgrade = simulate_single_run(db, cfg_no_upgrade)
+
+    assert (df_no_upgrade["tier_level"] == 1).all()
+    assert (df_no_upgrade["mine_floor"] == 1).all()
+    assert int(df_no_upgrade["upgraded_today"].sum()) == 0
+
+
+def test_monte_carlo_includes_tool_and_floor_columns():
+    db = _build_test_db_with_tiers()
+    cfg = SimConfig(days=20, max_mine_floor=3, auto_upgrade_tools=True, seed=303)
+    summary = run_monte_carlo(db, cfg, runs=8)
+
+    assert {"final_tool_tier", "max_tier_level", "max_mine_floor", "final_cash"}.issubset(summary.columns)
+    assert len(summary) == 8
+    assert (summary["max_tier_level"] >= 1).all()
+    assert (summary["max_mine_floor"].between(1, 3)).all()
