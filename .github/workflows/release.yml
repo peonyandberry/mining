@@ -47,9 +47,12 @@ jobs:
 
       - name: Export Windows Desktop release
         run: |
-          godot --headless --path godot_project \
-            --export-release "Windows Desktop" \
-            "$PWD/builds/MiningSim_Windows_x64.exe"
+          godot --version
+          ls "$HOME/.local/share/godot/export_templates" 2>/dev/null || echo "WARNING: no export templates dir"
+          mkdir -p "$GITHUB_WORKSPACE/builds"
+          godot --headless --path "$GITHUB_WORKSPACE/godot_project" \n            --export-release "Windows Desktop" \n            "$GITHUB_WORKSPACE/builds/MiningSim_Windows_x64.exe"
+          test -f "$GITHUB_WORKSPACE/builds/MiningSim_Windows_x64.exe" || {
+            echo "::error::Export produced no exe - see log above"; exit 1; }
 
       - name: Package zip artifact
         run: |
