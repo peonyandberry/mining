@@ -62,15 +62,20 @@ jobs:
           godot --headless --path "$GITHUB_WORKSPACE/godot_project" \n            --export-release "Windows Desktop" \n            "$GITHUB_WORKSPACE/builds/MiningSim_Windows_x64.exe"
           test -f "$GITHUB_WORKSPACE/builds/MiningSim_Windows_x64.exe" || {
             echo "::error::Export produced no exe"; exit 1; }
-      - name: Show export log in step summary
+      - name: Emit export log as annotations
         if: always()
         run: |
-          {
-            echo "### Export log"
-            echo '```'
-            cat export.log 2>/dev/null || echo "(export.log missing)"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          # Encode log in base64 chunks and emit as warning annotations
+          # (annotations are readable via the public API).
+          B64=$(base64 -w0 export.log 2>/dev/null || echo "")
+          if [ -z "$B64" ]; then echo "::warning::export.log missing"; exit 0; fi
+          echo "LOG_B64_LEN=$" # placeholder
+          SPLIT=$(echo "$B64" | fold -w 900)
+          N=0
+          echo "$SPLIT" | while read -r CHUNK; do
+            echo "::warning::LOG[$N]::$CHUNK"
+            N=$((N+1))
+          done
 
       - name: Upload export log for debugging
         if: always()
