@@ -6,8 +6,7 @@ config_version=5
 
 [application]
 
-config/name="Mining & Management Simulation"
-run/main_scene="res://scenes/main/Main.tscn"
+config/name="Mining Sim"
 config/features=PackedStringArray("4.3", "GL Compatibility")
 config/icon="res://icon.svg"
 
@@ -16,15 +15,16 @@ config/icon="res://icon.svg"
 EventBus="*res://scripts/autoload/event_bus.gd"
 TimeManager="*res://scripts/autoload/time_manager.gd"
 EconomyManager="*res://scripts/autoload/economy_manager.gd"
-SaveManager="*res://scripts/autoload/save_manager.gd"
-GameData="*res://scripts/autoload/game_data.gd"
 
 [display]
 
 window/size/viewport_width=1280
 window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
 
 [rendering]
 
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true

@@ -1,130 +1,171 @@
 class_name ProcessorComponent
 extends Node
 
-## Input -> timed conversion -> output (composition component).
-## Used by furnaces, crushers and the workbench. Scheduling is against
-## TimeManager ticks so batches finish correctly even when the machine's
-## scene is off-screen (elapsed-time catch-up on load/return).
+## Reusable machine processor: validates recipe inputs against an
+## InventoryComponent, consumes them, and converts them into output after
+## `process_minutes` in-game minutes. Completion is computed against
+## TimeManager.total_minutes, so batches finish correctly even when the
+## machine is off-screen (catch-up on re-entry / time jumps).
 
-signal queue_changed()
-signal batch_started(recipe_id: String)
-signal batch_finished(recipe_id: String, item_id: String, qty: int)
+signal batch_started(recipe_id: String, finish_at_minute: int)
+signal batch_completed(output_item_id: String, output_qty: int)
+signal rejected(reason: String)
 
-## One unique instance id per placed machine, used for EventBus + saves.
-@export var machine_id: String = ""
-@export var refinery_kind: String = "furnace"
-## Game-minutes per process_seconds unit of recipe time (recipe times are
-## authored in in-game seconds; 1 game-minute = 60 in-game seconds).
-@export var ticks_per_in_game_second: float = 1.0 / 60.0
+## Machine kind matching RecipeDef.machine_type ("furnace", ...).
+@export var machine_type: String = "furnace"
+## Where inputs are pulled from and outputs are deposited.
+@export var input_inventory: InventoryComponent
 
-## Pending output waiting for the player to collect: item_id -> qty.
+var active_recipe_id: String = ""
+var started_at_minute: int = 0
+var finish_at_minute: int = 0
+## Output waiting to be collected: item_id -> qty.
 var output_storage: Dictionary = {}
 
-## Queue of {recipe_id, finish_tick}; head is the active batch.
-var _queue: Array[Dictionary] = []
+var _machine_id: String = ""
+var _listening: bool = false
+
+
+## Unique id used for EventBus machine signals. Auto-generated once.
+func get_machine_id() -> String:
+	if _machine_id.is_empty():
+		_machine_id = "%s_%d" % [machine_type, get_instance_id()]
+	return _machine_id
 
 
 func _ready() -> void:
-	if machine_id.is_empty():
-		machine_id = "machine_%d" % randi()
-	EventBus.minute_ticked.connect(_on_minute_ticked)
+	#-minute_tick drives catch-up so processing continues off-screen.
+	_bus().minute_tick.connect(_on_minute_tick)
+	_listening = true
 
 
-func _on_minute_ticked(_minute_of_day: int) -> void:
-	_process_queue()
+func _exit_tree() -> void:
+	if _listening:
+		_bus().minute_tick.disconnect(_on_minute_tick)
+		_listening = false
 
 
-## Called on load / re-entering the level so long batches complete in catch-up.
+func _on_minute_tick(total_minutes: int, _day: int, _hour: int, _minute: int) -> void:
+	_check_completion(total_minutes)
+
+
+## Called manually when re-entering a level, in case ticks fired while the
+## node was outside the tree (save/load, scene switches).
 func catch_up() -> void:
-	_process_queue()
+	_check_completion(_time().total_minutes)
 
 
-func _process_queue() -> void:
-	var finished: Array[Dictionary] = []
-	for batch in _queue:
-		if TimeManager.now_tick() >= int(batch["finish_tick"]):
-			finished.append(batch)
-	for batch in finished:
-		_queue.erase(batch)
-		_complete(batch)
-
-
-func _complete(batch: Dictionary) -> void:
-	var recipe: Dictionary = GameData.get_recipe(String(batch["recipe_id"]))
-	var item_id := String(recipe.get("output", ""))
-	var qty := int(recipe.get("output_qty", 1))
-	output_storage[item_id] = int(output_storage.get(item_id, 0)) + qty
-	EventBus.machine_batch_finished.emit(machine_id, String(batch["recipe_id"]), item_id, qty)
-	batch_finished.emit(recipe_id_of(batch), item_id, qty)
-	_start_next()
-
-
-func recipe_id_of(batch: Dictionary) -> String:
-	return String(batch["recipe_id"])
+func _check_completion(now: int) -> void:
+	if active_recipe_id.is_empty():
+		return
+	if now >= finish_at_minute:
+		var recipe: Dictionary = _db().get_recipe(active_recipe_id)
+		var output_id := String(recipe.get("output", {}).get("item_id", ""))
+		var output_qty := int(recipe.get("output", {}).get("quantity", 1))
+		active_recipe_id = ""
+		if not output_id.is_empty():
+			output_storage[output_id] = int(output_storage.get(output_id, 0)) + output_qty
+			_bus().machine_completed.emit(get_machine_id(), output_id, output_qty)
+			batch_completed.emit(output_id, output_qty)
 
 
 # --- Public API -------------------------------------------------------------------
 
 
-func can_start(recipe_id: String) -> bool:
-	var recipe: Dictionary = GameData.get_recipe(recipe_id)
+## True when no batch is running and output storage has room.
+func is_idle() -> bool:
+	return active_recipe_id.is_empty()
+
+
+## Validates inputs against the inventory, consumes them, and starts the
+## timed conversion. Emits machine_started via EventBus.
+func start_recipe(recipe_id: String) -> bool:
+	var db := _db()
+	var recipe: Dictionary = db.get_recipe(recipe_id)
 	if recipe.is_empty():
+		rejected.emit("unknown recipe '%s'" % recipe_id)
 		return false
-	# head batch must be idle to keep timing deterministic
-	return _queue.is_empty()
-
-
-func start_batch(recipe_id: String) -> bool:
-	var recipe: Dictionary = GameData.get_recipe(recipe_id)
-	if recipe.is_empty() or not _queue.is_empty():
+	if String(recipe.get("machine_type")) != machine_type:
+		rejected.emit("recipe '%s' needs machine_type '%s'" % [recipe_id, recipe["machine_type"]])
 		return false
-	var seconds := float(recipe.get("process_seconds", 60.0))
-	var ticks := maxi(1, int(round(seconds * ticks_per_in_game_second)))
-	var finish := TimeManager.now_tick() + ticks
-	_queue.append({"recipe_id": recipe_id, "finish_tick": finish})
-	EventBus.machine_batch_started.emit(machine_id, recipe_id, finish)
-	batch_started.emit(recipe_id)
+	if not is_idle():
+		rejected.emit("machine busy")
+		return false
+
+	var required: Dictionary = {}
+	for ingredient: Dictionary in recipe.get("inputs", []):
+		required[String(ingredient["item_id"])] = int(ingredient["quantity"])
+
+	if input_inventory == null or not input_inventory.has_items(required):
+		rejected.emit("missing inputs")
+		return false
+
+	input_inventory.remove_items(required)
+	started_at_minute = _time().total_minutes
+	var process_minutes := int(ceil(float(recipe.get("process_minutes", 1.0))))
+	finish_at_minute = started_at_minute + maxi(1, process_minutes)
+	active_recipe_id = recipe_id
+	_bus().machine_started.emit(get_machine_id(), recipe_id, finish_at_minute)
+	batch_started.emit(recipe_id, finish_at_minute)
 	return true
 
 
-func collect_output() -> Dictionary:
-	var collected := output_storage.duplicate(true)
-	output_storage.clear()
+## Moves finished output into `target`; returns what was collected.
+func collect_output(target: InventoryComponent) -> Dictionary:
+	var collected: Dictionary = {}
+	for item_id: String in output_storage.keys():
+		var moved: int = int(output_storage[item_id])
+		var added := target.add_item(item_id, moved)
+		if added > 0:
+			collected[item_id] = added
+		if added < moved:
+			output_storage[item_id] = moved - added
+		else:
+			output_storage.erase(item_id)
 	return collected
 
 
+## Progress 0..1 of the active batch (1.0 when idle).
 func progress_ratio() -> float:
-	if _queue.is_empty():
+	if active_recipe_id.is_empty():
 		return 1.0
-	var head: Dictionary = _queue[0]
-	var recipe: Dictionary = GameData.get_recipe(String(head["recipe_id"]))
-	var total := maxi(1, int(round(float(recipe.get("process_seconds", 60.0)) * ticks_per_in_game_second)))
-	var elapsed := TimeManager.elapsed_minutes(TimeManager.now_tick() - total)
-	return clampf(float(TimeManager.now_tick() - (int(head["finish_tick"]) - total)) / float(total), 0.0, 1.0)
+	var total := finish_at_minute - started_at_minute
+	if total <= 0:
+		return 1.0
+	var elapsed: int = _time().total_minutes - started_at_minute
+	return clampf(float(elapsed) / float(total), 0.0, 1.0)
 
 
-func queue_size() -> int:
-	return _queue.size()
+func minutes_remaining() -> int:
+	if active_recipe_id.is_empty():
+		return 0
+	return maxi(0, finish_at_minute - _time().total_minutes)
 
 
-# --- Persistence ---------------------------------------------------------------------
+## Inputs required by a recipe as {item_id: qty} (helper for UIs).
+static func required_inputs(recipe: Dictionary) -> Dictionary:
+	var required: Dictionary = {}
+	for ingredient: Dictionary in recipe.get("inputs", []):
+		required[String(ingredient["item_id"])] = int(ingredient["quantity"])
+	return required
 
 
-func serialize() -> Dictionary:
-	return {
-		"machine_id": machine_id,
-		"refinery_kind": refinery_kind,
-		"queue": _queue.duplicate(true),
-		"output": output_storage.duplicate(true),
-	}
+## Runtime-resolved signal bus (see _bus() note in inventory_component.gd).
+var _bus_ref: Node = null
 
 
-func deserialize(data: Dictionary) -> void:
-	machine_id = String(data.get("machine_id", machine_id))
-	refinery_kind = String(data.get("refinery_kind", refinery_kind))
-	var queue: Array = data.get("queue", [])
-	_queue.clear()
-	for batch: Dictionary in queue:
-		_queue.append(batch)
-	output_storage = (data.get("output", {}) as Dictionary).duplicate(true)
-	catch_up()
+func _bus() -> Node:
+	if _bus_ref == null:
+		_bus_ref = get_node_or_null("/root/EventBus")
+	return _bus_ref
+
+
+## Runtime-resolved TimeManager (see _bus() notes: autoload identifiers are
+## not compile-time visible in `--script` runs).
+func _time() -> Node:
+	return get_node_or_null("/root/TimeManager")
+
+
+## Runtime-resolved EconomyManager (autoload DB access).
+func _db() -> Node:
+	return get_node_or_null("/root/EconomyManager")

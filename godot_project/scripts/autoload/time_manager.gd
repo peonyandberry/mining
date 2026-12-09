@@ -1,42 +1,33 @@
-class_name TimeManager
+
 extends Node
 
-## Controlled clock (autoload: TimeManager).
+## Controlled tick-based clock (autoload: TimeManager).
 ##
-## IMPORTANT: all duration math uses integer game-minutes ("ticks"), never
-## raw _process(delta). _process only advances real->game minute accumulation,
-## so machines and economy stay consistent even across scene changes, mine
-## level transitions, or when the game window loses focus (with catch-up).
-
-signal _dummy  # keeps GDScript happy; real signals live on EventBus
+## All duration math uses integer in-game minutes ("ticks"); _process only
+## converts real time into ticks, so machines and economy stay consistent
+## across scene changes and off-screen periods. Use advance_minutes() /
+## sleep_until_next_day() for level transitions and sleeping.
 
 const MINUTES_PER_HOUR := 60
 const HOURS_PER_DAY := 24
 const MINUTES_PER_DAY := MINUTES_PER_HOUR * HOURS_PER_DAY
-## Real-world seconds per in-game minute at 1x speed.
+## Real seconds per in-game minute at 1x speed (0.5 => 2 game-min per sec).
 const SECONDS_PER_MINUTE := 0.5
 
-## Game state -----------------------------------------------------------
-var total_minutes: int = 8 * MINUTES_PER_HOUR  # start at 08:00, day 1
+var total_minutes: int = 8 * MINUTES_PER_HOUR  # day 1 starts at 08:00
 var time_scale: float = 1.0
-var paused: bool = false
+var is_paused: bool = false
 
-## Real seconds accumulated toward the next game-minute.
+# Real seconds accumulated toward the next in-game minute.
 var _accumulator: float = 0.0
-
-var _last_minute_of_day: int
-var _last_hour: int
-var _last_day: int
 
 
 func _ready() -> void:
-	_last_minute_of_day = current_minute_of_day()
-	_last_hour = current_hour()
-	_last_day = current_day()
+	_emit_tick()
 
 
 func _process(delta: float) -> void:
-	if paused:
+	if is_paused:
 		return
 	_accumulator += delta * time_scale / SECONDS_PER_MINUTE
 	while _accumulator >= 1.0:
@@ -44,73 +35,66 @@ func _process(delta: float) -> void:
 		_advance_one_minute()
 
 
+# --- Core tick ----------------------------------------------------------------
+
+
 func _advance_one_minute() -> void:
+	var prev_day := day
 	total_minutes += 1
-	var minute_of_day := current_minute_of_day()
-	if minute_of_day != _last_minute_of_day:
-		_last_minute_of_day = minute_of_day
-		EventBus.minute_ticked.emit(minute_of_day)
-	var hour := current_hour()
-	if hour != _last_hour:
-		_last_hour = hour
-		EventBus.hour_ticked.emit(hour)
-	var day := current_day()
-	if day != _last_day:
-		EventBus.day_ended.emit(_last_day)
-		_last_day = day
-		EventBus.day_started.emit(day)
+	if total_minutes % MINUTES_PER_DAY == 0:
+		_bus().day_ended.emit(prev_day)
+		_bus().day_started.emit(day)
+	elif total_minutes % MINUTES_PER_HOUR == 0:
+		_bus().hour_passed.emit(day, hour)
+	_bus().minute_tick.emit(total_minutes, day, hour, minute)
 
 
-# --- Queries ------------------------------------------------------------
-
-
-func current_day() -> int:
-	return int(total_minutes / MINUTES_PER_DAY) + 1
-
-
-func current_hour() -> int:
-	return int(total_minutes % MINUTES_PER_DAY / MINUTES_PER_HOUR)
-
-
-func current_minute_of_day() -> int:
-	return int(total_minutes % MINUTES_PER_DAY)
-
-
-func current_minute() -> int:
-	return current_minute_of_day() % MINUTES_PER_HOUR
-
-
-func time_string() -> String:
-	return "%02d:%02d" % [current_hour(), current_minute()]
-
-
-## A tick is a unique absolute game-minute id; machines schedule against it.
-func now_tick() -> int:
-	return total_minutes
-
-
-## Elapsed game-minutes between two ticks, even if the clock kept running
-## while the player was elsewhere (off-screen catch-up).
-func elapsed_minutes(since_tick: int) -> int:
-	return max(0, total_minutes - since_tick)
-
-
+## Fast-forward N in-game minutes (level transitions, catch-up, tests).
+## Emits every intermediate tick so machines/prices process elapsed time.
 func advance_minutes(minutes: int) -> void:
-	## Fast-forward (sleep-to-next-day, catch-up after loading a save).
 	for _i in minutes:
 		_advance_one_minute()
 
 
-# --- Persistence ------------------------------------------------------------
+## Sleep: jump to 08:00 of the next day, restoring the daily routine.
+func sleep_until_next_day() -> void:
+	var next_day_start := day * MINUTES_PER_DAY  # 00:00 of the next day
+	advance_minutes(next_day_start + 8 * MINUTES_PER_HOUR - total_minutes)
 
 
-func serialize() -> Dictionary:
-	return {"total_minutes": total_minutes, "time_scale": time_scale}
+# --- Queries -----------------------------------------------------------------
 
 
-func deserialize(data: Dictionary) -> void:
-	total_minutes = int(data.get("total_minutes", 8 * MINUTES_PER_HOUR))
-	time_scale = float(data.get("time_scale", 1.0))
-	_last_minute_of_day = current_minute_of_day()
-	_last_hour = current_hour()
-	_last_day = current_day()
+func get_day() -> int:
+	return day
+
+
+func get_hour() -> int:
+	return hour
+
+
+func get_minute() -> int:
+	return minute
+
+
+func time_string() -> String:
+	return "%02d:%02d" % [hour, minute]
+
+
+# Backing computed properties keep call sites terse and strongly typed.
+var day: int:
+	get: return int(total_minutes / MINUTES_PER_DAY) + 1
+var hour: int:
+	get: return int(total_minutes % MINUTES_PER_DAY / MINUTES_PER_HOUR)
+var minute: int:
+	get: return int(total_minutes % MINUTES_PER_DAY % MINUTES_PER_HOUR)
+
+
+func _emit_tick() -> void:
+	_bus().minute_tick.emit(total_minutes, day, hour, minute)
+
+
+## Runtime-resolved signal bus (autoload identifiers are not compile-time
+## visible in `--script` runs).
+func _bus() -> Node:
+	return get_node_or_null("/root/EventBus")

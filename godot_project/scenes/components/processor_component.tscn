@@ -1,0 +1,11 @@
+[gd_scene load_steps=3 format=3 uid="uid://c0mponentproce1"]
+
+[ext_resource type="Script" path="res://scripts/components/processor_component.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/components/inventory_component.tscn" id="2"]
+
+[node name="ProcessorComponent" type="Node"]
+script = ExtResource("1")
+machine_type = "furnace"
+
+[node name="InputInventory" parent="." instance=ExtResource("2")]
+owner_name = "processor"

@@ -1,50 +1,96 @@
 class_name InventoryComponent
 extends Node
 
-## Slot-less weight-capped inventory (composition component).
-## Emits via EventBus so any UI can observe without direct wiring.
+## Reusable stack-based inventory (composition component).
+## items maps item_id -> quantity; per-stack caps come from
+## EconomyManager.get_item(item_id)["stack_size"].
 
-@export var capacity_weight: int = 60
+signal item_added(item_id: String, quantity: int)
+signal item_removed(item_id: String, quantity: int)
 
-## item_id -> qty
+@export var capacity_slots: int = 12
+## item_id -> quantity
 var items: Dictionary = {}
 
+## Owner name used for EventBus.inventory_changed (set by the owning node).
+@export var owner_name: String = "unnamed"
 
-func total_weight() -> int:
-	return int(items.values().reduce(
-		func(acc: Variant, qty: Variant) -> int: return acc + int(qty), 0))
+## The autoload singleton is resolved at runtime; --script runs and unit
+## tests inject a stand-in via this property.
+var econ: Node = null
 
 
-func is_full(extra_weight: int = 1) -> bool:
-	return total_weight() + extra_weight > capacity_weight
+func _ready() -> void:
+	econ = get_node_or_null("/root/EconomyManager")
+
+
+func _db() -> Node:
+	return econ if econ != null else get_node_or_null("/root/EconomyManager")
+
+
+func get_total_count() -> int:
+	var total := 0
+	for qty: int in items.values():
+		total += qty
+	return total
+
+
+func get_used_slots() -> int:
+	return items.size()
+
+
+func get_free_slots() -> int:
+	return capacity_slots - items.size()
 
 
 func count(item_id: String) -> int:
 	return int(items.get(item_id, 0))
 
 
+## Max quantity that fits right now, given stack_size and free slots.
+func can_add_item(item_id: String, quantity: int = 1) -> int:
+	if quantity <= 0:
+		return 0
+	var db := _db()
+	if db == null:
+		return 0
+	var stack_size: int = int(db.get_stack_size(item_id))
+	if stack_size <= 0:
+		return 0
+	var space_in_stack := 0
+	if items.has(item_id):
+		space_in_stack = stack_size - count(item_id)
+	else:
+		if get_free_slots() <= 0:
+			return 0
+		space_in_stack = stack_size
+	return maxi(0, mini(quantity, space_in_stack))
+
+
+## Adds up to the stack/slot limit; returns the quantity actually added.
+func add_item(item_id: String, quantity: int = 1) -> int:
+	var added := can_add_item(item_id, quantity)
+	if added <= 0:
+		return 0
+	items[item_id] = count(item_id) + added
+	if items[item_id] == 0:
+		items.erase(item_id)
+	item_added.emit(item_id, added)
+	_bus().inventory_changed.emit(owner_name)
+	return added
+
+
 func has_items(required: Dictionary) -> bool:
+	## required: item_id -> quantity
 	for item_id: String in required:
 		if count(item_id) < int(required[item_id]):
 			return false
 	return true
 
 
-func add_item(item_id: String, qty: int) -> int:
-	## Returns the qty actually added (respects the weight cap).
-	var space := capacity_weight - total_weight()
-	var added := mini(qty, space)
-	if added <= 0:
-		return 0
-	items[item_id] = count(item_id) + added
-	EventBus.item_added.emit(item_id, added)
-	EventBus.inventory_changed.emit()
-	return added
-
-
-func remove_item(item_id: String, qty: int) -> int:
-	## Returns the qty actually removed.
-	var removed := mini(qty, count(item_id))
+## Removes up to `quantity`; returns the quantity actually removed.
+func remove_item(item_id: String, quantity: int = 1) -> int:
+	var removed := mini(quantity, count(item_id))
 	if removed <= 0:
 		return 0
 	var left := count(item_id) - removed
@@ -52,33 +98,38 @@ func remove_item(item_id: String, qty: int) -> int:
 		items.erase(item_id)
 	else:
 		items[item_id] = left
-	EventBus.item_removed.emit(item_id, removed)
-	EventBus.inventory_changed.emit()
+	item_removed.emit(item_id, removed)
+	_bus().inventory_changed.emit(owner_name)
 	return removed
 
 
-func consume(recipe_inputs: Dictionary) -> bool:
-	## Atomically consume recipe inputs; fails without touching state.
-	if not has_items(recipe_inputs):
+## Atomically consume a required-mapping; returns false untouched if short.
+func remove_items(required: Dictionary) -> bool:
+	if not has_items(required):
 		return false
-	for item_id: String in recipe_inputs:
-		remove_item(item_id, int(recipe_inputs[item_id]))
+	for item_id: String in required:
+		remove_item(item_id, int(required[item_id]))
 	return true
 
 
-func clear() -> void:
-	items.clear()
-	EventBus.inventory_changed.emit()
+## Transfer into another inventory; returns qty actually transferred.
+func transfer_to(target: InventoryComponent, item_id: String, quantity: int = 1) -> int:
+	var moved := 0
+	var remaining := quantity
+	while remaining > 0:
+		var fits := target.can_add_item(item_id, remaining)
+		if fits <= 0:
+			break
+		var removed := remove_item(item_id, fits)
+		if removed <= 0:
+			break
+		target.add_item(item_id, removed)
+		moved += removed
+		remaining -= removed
+	return moved
 
 
-# --- Persistence --------------------------------------------------------------
-
-
-func serialize() -> Dictionary:
-	return {"capacity_weight": capacity_weight, "items": items.duplicate(true)}
-
-
-func deserialize(data: Dictionary) -> void:
-	capacity_weight = int(data.get("capacity_weight", capacity_weight))
-	items = (data.get("items", {}) as Dictionary).duplicate(true)
-	EventBus.inventory_changed.emit()
+## Runtime-resolved signal bus. Autoload identifiers are not visible at
+## compile time in `--script` runs, so resolve via /root at runtime.
+func _bus() -> Node:
+	return get_node_or_null("/root/EventBus")
