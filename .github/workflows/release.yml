@@ -39,6 +39,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install export templates
+        run: |
+          ls /opt/godot-export-templates 2>/dev/null || true
+          if [ -d /opt/godot-export-templates ]; then
+            mkdir -p ~/.local/share/godot
+            cp -a /opt/godot-export-templates/. ~/.local/share/godot/
+          fi
+          ls "$HOME/.local/share/godot/export_templates" 2>/dev/null || echo "NO TEMPLATES AFTER INSTALL"
+
       - name: Import project assets
         run: godot --headless --path godot_project --import --quit
 
