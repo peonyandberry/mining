@@ -4,3 +4,5 @@ pydantic>=2.7,<3
 pandas>=2.2,<3
 numpy>=1.26,<3
 pytest>=8.0,<9
+pillow>=10.0,<12
+
