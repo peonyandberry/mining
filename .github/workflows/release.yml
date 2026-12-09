@@ -52,46 +52,33 @@ jobs:
         run: godot --headless --path godot_project --import --quit
 
       - name: Create export output directory
-        run: mkdir -p builds
+        run: mkdir -p "$GITHUB_WORKSPACE/builds"
 
       - name: Export Windows Desktop release
         run: |
+          set +e
           godot --version
           ls "$HOME/.local/share/godot/export_templates" 2>/dev/null || echo "WARNING: no export templates dir"
-          mkdir -p "$GITHUB_WORKSPACE/builds"
-          godot --headless --path "$GITHUB_WORKSPACE/godot_project" \n            --export-release "Windows Desktop" \n            "$GITHUB_WORKSPACE/builds/MiningSim_Windows_x64.exe"
-          test -f "$GITHUB_WORKSPACE/builds/MiningSim_Windows_x64.exe" || {
-            echo "::error::Export produced no exe"; exit 1; }
-      - name: Emit export log as annotations
+          godot --headless --path "$GITHUB_WORKSPACE/godot_project" --export-release "Windows Desktop" "$GITHUB_WORKSPACE/builds/MiningSim_Windows_x64.exe" > "$GITHUB_WORKSPACE/export.log" 2>&1
+          EXIT=$?
+          echo "::warning::godot exit=$EXIT logsize=$(stat -c%s "$GITHUB_WORKSPACE/export.log" 2>/dev/null || echo -1)"
+          head -c 600 "$GITHUB_WORKSPACE/export.log" | base64 -w0 | fold -w 900 | while read -r C; do echo "::warning::HEAD::$C"; done
+          test -f "$GITHUB_WORKSPACE/builds/MiningSim_Windows_x64.exe" && exit 0
+          echo "::error::Export produced no exe (godot exit $EXIT)"
+          exit 1
+
+      - name: Emit full export log as annotations
         if: always()
         run: |
           LOG="$GITHUB_WORKSPACE/export.log"
           if [ ! -f "$LOG" ]; then echo "::warning::export.log missing"; exit 0; fi
-          B64=$(base64 -w0 "$LOG")
-          if [ -z "$B64" ]; then echo "::warning::export.log empty"; exit 0; fi
-          echo "$B64" | fold -w 900 | while read -r CHUNK; do
+          base64 -w0 "$LOG" | fold -w 900 | while read -r CHUNK; do
             echo "::warning::LOG::$CHUNK"
           done
-          echo "LOG_B64_LEN=$" # placeholder
-          SPLIT=$(echo "$B64" | fold -w 900)
-          N=0
-          echo "$SPLIT" | while read -r CHUNK; do
-            echo "::warning::LOG[$N]::$CHUNK"
-            N=$((N+1))
-          done
-
-      - name: Upload export log for debugging
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: export-log-${{ github.ref_name }}
-          path: export.log
-          if-no-files-found: ignore
 
       - name: Package zip artifact
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          cd builds
+          cd "$GITHUB_WORKSPACE/builds"
           zip "MiningSim_${GITHUB_REF_NAME}_Windows_x64.zip" MiningSim_Windows_x64.exe
           mv "MiningSim_${GITHUB_REF_NAME}_Windows_x64.zip" "$GITHUB_WORKSPACE/"
 
