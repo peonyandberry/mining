@@ -129,7 +129,11 @@ def cmd_verify(args: argparse.Namespace) -> int:
         return 0
 
     print("=== [3/3] Godot headless tests ===")
-    for script in ("phase2_smoke_test", "phase3_integration_test"):
+    scripts = ["phase2_smoke_test", "phase3_integration_test"]
+    phase4 = REPO_ROOT / "godot_project" / "scripts" / "tests" / "phase4_upgrade_test.gd"
+    if phase4.exists():
+        scripts.append("phase4_upgrade_test")
+    for script in scripts:
         code = _run([godot, "--headless", "--path", "godot_project",
                      "--script", f"res://scripts/tests/{script}.gd"])
         if code != 0:

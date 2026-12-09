@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "tool_tiers": [
+    {
+      "id": "rusty_pickaxe",
+      "name": "Rusty Pickaxe",
+      "tier_level": 1,
+      "mining_power": 2.0,
+      "stamina_discount": 0.0,
+      "upgrade_cost_cash": 0.0,
+      "required_materials": []
+    },
+    {
+      "id": "copper_pickaxe",
+      "name": "Copper Pickaxe",
+      "tier_level": 2,
+      "mining_power": 3.5,
+      "stamina_discount": 0.1,
+      "upgrade_cost_cash": 150.0,
+      "required_materials": [
+        {
+          "item_id": "copper_bar",
+          "quantity": 3
+        }
+      ]
+    },
+    {
+      "id": "iron_pickaxe",
+      "name": "Iron Pickaxe",
+      "tier_level": 3,
+      "mining_power": 5.5,
+      "stamina_discount": 0.22,
+      "upgrade_cost_cash": 450.0,
+      "required_materials": [
+        {
+          "item_id": "iron_bar",
+          "quantity": 4
+        },
+        {
+          "item_id": "coal",
+          "quantity": 2
+        }
+      ]
+    },
+    {
+      "id": "gold_pickaxe",
+      "name": "Gold Pickaxe",
+      "tier_level": 4,
+      "mining_power": 8.5,
+      "stamina_discount": 0.35,
+      "upgrade_cost_cash": 1200.0,
+      "required_materials": [
+        {
+          "item_id": "gold_bar",
+          "quantity": 3
+        }
+      ]
+    }
+  ]
+}

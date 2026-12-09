@@ -16,8 +16,11 @@ const WALK_CYCLE: Array[int] = [FRAME_WALK_A, FRAME_IDLE, FRAME_WALK_B, FRAME_ID
 const ANIM_FPS := 7.0
 const IDLE_FPS := 2.0
 
-## Current tool mining power (upgradeable in later phases).
-@export var tool_power: float = 2.0
+## Current pickaxe tier id ("rusty_pickaxe" default; see tool_tiers_db.json).
+@export var tool_tier_id: String = "rusty_pickaxe"
+
+## Effective mining power — synced from the tool tier via _sync_tool_tier().
+var tool_power: float = 2.0
 
 var stamina: float = 100.0
 var max_stamina: float = 100.0
@@ -32,7 +35,32 @@ var _anim_time: float = 0.0
 func _ready() -> void:
 	stamina = max_stamina
 	inventory.owner_name = "player"
+	_sync_tool_tier()
 	sprite.frame = FRAME_IDLE
+
+
+## Pull mining_power/stamina_discount from the tool tier DB.
+func _sync_tool_tier() -> void:
+	var tier: Dictionary = _economymanager().get_tool_tier(tool_tier_id)
+	if tier.is_empty():
+		return
+	tool_power = float(tier.get("mining_power", tool_power))
+
+
+## Stamina cost of mining an ore with the equipped tier's discount applied.
+func effective_stamina_cost(base_cost: float) -> float:
+	var tier: Dictionary = _economymanager().get_tool_tier(tool_tier_id)
+	var discount := float(tier.get("stamina_discount", 0.0)) if not tier.is_empty() else 0.0
+	return base_cost * (1.0 - discount)
+
+
+## Attempt a tool upgrade; returns the new tier id ("" when refused).
+func purchase_tool_upgrade() -> String:
+	var new_tier: String = _economymanager().purchase_tool_upgrade(tool_tier_id, self)
+	if not new_tier.is_empty():
+		tool_tier_id = new_tier
+		_sync_tool_tier()
+	return new_tier
 
 
 func _physics_process(delta: float) -> void:
@@ -118,6 +146,7 @@ func serialize() -> Dictionary:
 		"stamina": stamina,
 		"max_stamina": max_stamina,
 		"tool_power": tool_power,
+		"tool_tier_id": tool_tier_id,
 		"inventory": inventory.serialize(),
 	}
 
@@ -128,4 +157,12 @@ func deserialize(data: Dictionary) -> void:
 	stamina = float(data.get("stamina", max_stamina))
 	max_stamina = float(data.get("max_stamina", max_stamina))
 	tool_power = float(data.get("tool_power", tool_power))
+	tool_tier_id = String(data.get("tool_tier_id", "rusty_pickaxe"))
+	_sync_tool_tier()
 	inventory.deserialize(data.get("inventory", {}))
+
+
+## Runtime-resolved autoload (identifiers are not compile-time visible in
+## `--script` runs).
+func _economymanager() -> Node:
+	return get_node_or_null("/root/EconomyManager")

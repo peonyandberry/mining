@@ -70,7 +70,7 @@ class TestDatabaseIntegrity:
 class TestExport:
     def test_export_creates_json_files(self, db: GameDatabase, tmp_path: Path):
         paths = export_databases(tmp_path, db)
-        assert set(paths) == {"items_db", "recipes_db"}
+        assert set(paths) == {"items_db", "recipes_db", "tool_tiers_db"}
         for path in paths.values():
             assert path.exists()
         items = json.loads((tmp_path / "items_db.json").read_text(encoding="utf-8"))
@@ -136,3 +136,66 @@ class TestEconomy:
         assert (summary["min_gold_bar_price"] >= floor - 0.01).all()
         assert (summary["max_gold_bar_price"] <= ceil + 0.01).all()
         assert (summary["final_cash"] > 0).all()
+
+
+# ---------------------------------------------------------------------------
+# Tool tiers (Phase 6)
+# ---------------------------------------------------------------------------
+
+
+class TestToolTiers:
+    def test_tool_tiers_export(self, db: GameDatabase, tmp_path: Path):
+        paths = export_databases(tmp_path, db)
+        assert "tool_tiers_db" in paths
+        tiers = json.loads(
+            (tmp_path / "tool_tiers_db.json").read_text(encoding="utf-8"))
+        assert tiers["version"] == 1
+        assert len(tiers["tool_tiers"]) == len(db.tool_tiers)
+        ids = [t["id"] for t in tiers["tool_tiers"]]
+        assert ids == ["rusty_pickaxe", "copper_pickaxe", "iron_pickaxe", "gold_pickaxe"]
+
+    def test_tier_progression_monotonic(self, db: GameDatabase):
+        powers = [t.mining_power for t in db.tool_tiers]
+        discounts = [t.stamina_discount for t in db.tool_tiers]
+        levels = [t.tier_level for t in db.tool_tiers]
+        assert powers == sorted(powers) and len(set(powers)) == len(powers)
+        assert discounts == sorted(discounts)
+        assert levels == [1, 2, 3, 4]
+
+    def test_first_tier_is_free_default(self, db: GameDatabase):
+        rusty = db.tool_tier("rusty_pickaxe")
+        assert rusty.upgrade_cost_cash == 0.0
+        assert rusty.required_materials == []
+        assert rusty.stamina_discount == 0.0
+
+    def test_upgrade_materials_reference_known_items(self, db: GameDatabase):
+        known = {item.id for item in db.items}
+        for tier in db.tool_tiers:
+            for ing in tier.required_materials:
+                assert ing.item_id in known
+
+    def test_invalid_tier_chain_rejected(self):
+        from python_tools.data_pipeline.schemas import ToolTierDef
+
+        with pytest.raises(ValidationError):
+            GameDatabase(
+                items=[ItemDef(id="coal", name="Coal", category=ItemCategory.FUEL,
+                               base_price=8.0)],
+                tool_tiers=[
+                    ToolTierDef(id="a", name="A", tier_level=1, mining_power=2.0),
+                    ToolTierDef(id="b", name="B", tier_level=3, mining_power=3.0),
+                ],
+            )
+
+    def test_weaker_tier_rejected(self):
+        from python_tools.data_pipeline.schemas import ToolTierDef
+
+        with pytest.raises(ValidationError):
+            GameDatabase(
+                items=[ItemDef(id="coal", name="Coal", category=ItemCategory.FUEL,
+                               base_price=8.0)],
+                tool_tiers=[
+                    ToolTierDef(id="a", name="A", tier_level=1, mining_power=5.0),
+                    ToolTierDef(id="b", name="B", tier_level=2, mining_power=3.0),
+                ],
+            )

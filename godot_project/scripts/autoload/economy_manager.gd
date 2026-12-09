@@ -11,6 +11,7 @@ extends Node
 ##   - prices are clamped to [base x min_price_ratio, base x max_price_ratio].
 
 const ITEMS_PATH := "res://data/items_db.json"
+const TOOL_TIERS_PATH := "res://data/tool_tiers_db.json"
 const RECIPES_PATH := "res://data/recipes_db.json"
 
 ## Matching constants from SimConfig so shipped balance equals simulated balance.
@@ -35,8 +36,11 @@ func _ready() -> void:
 	_bus().day_ended.connect(_on_day_ended)
 
 
+var tool_tiers: Dictionary = {}
+
 func _load_databases() -> void:
 	items = _load_json(ITEMS_PATH, "items")
+	tool_tiers = _load_json(TOOL_TIERS_PATH, "tool_tiers")
 	recipes = _load_json(RECIPES_PATH, "recipes")
 	if items.is_empty():
 		push_error("EconomyManager: item database empty - run `python build.py export`")
@@ -162,6 +166,63 @@ func recover_prices() -> void:
 ## visible in `--script` runs).
 func _bus() -> Node:
 	return get_node_or_null("/root/EventBus")
+
+
+# --- Tool tiers (Phase 6) -------------------------------------------------------------
+
+
+func get_tool_tier(tier_id: String) -> Dictionary:
+	return tool_tiers.get(tier_id, {})
+
+
+## Ordered tier ids (rusty -> copper -> iron -> gold).
+func get_tool_tier_chain() -> Array[String]:
+	var ids: Array[String] = []
+	var entries: Array = tool_tiers.values()
+	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return int(a["tier_level"]) < int(b["tier_level"]))
+	for entry: Dictionary in entries:
+		ids.append(String(entry["id"]))
+	return ids
+
+
+func get_next_tool_tier(current_tier_id: String) -> Dictionary:
+	var chain := get_tool_tier_chain()
+	var index := chain.find(current_tier_id)
+	if index < 0 or index + 1 >= chain.size():
+		return {}
+	return get_tool_tier(chain[index + 1])
+
+
+## True when the player can afford the next tier (cash + materials in inventory).
+func can_upgrade_tool(current_tier_id: String, cash: float, inventory: Node) -> bool:
+	var next := get_next_tool_tier(current_tier_id)
+	if next.is_empty():
+		return false
+	if cash < float(next.get("upgrade_cost_cash", 0.0)):
+		return false
+	var required: Dictionary = {}
+	for material: Dictionary in next.get("required_materials", []):
+		required[String(material["item_id"])] = int(material["quantity"])
+	return inventory.has_items(required)
+
+
+## Spends cash + materials and returns the upgraded tier id ("" if refused).
+func purchase_tool_upgrade(current_tier_id: String, player: Node) -> String:
+	var next := get_next_tool_tier(current_tier_id)
+	if next.is_empty():
+		return ""
+	var cost := float(next.get("upgrade_cost_cash", 0.0))
+	var required: Dictionary = {}
+	for material: Dictionary in next.get("required_materials", []):
+		required[String(material["item_id"])] = int(material["quantity"])
+	if cash < cost or not player.inventory.has_items(required):
+		return ""
+	if cost > 0.0:
+		add_cash(-cost)
+	if not required.is_empty():
+		player.inventory.remove_items(required)
+	return String(next["id"])
 
 
 # --- Persistence -------------------------------------------------------------------

@@ -72,17 +72,20 @@ func _on_interacted(player: Node) -> void:
 	var p := player as Player
 	if p == null:
 		return
-	if not p.can_spend_stamina(_stamina_cost()):
+	# Tool tiers reduce the effective stamina cost of each swing.
+	var swing_cost := p.effective_stamina_cost(_stamina_cost())
+	if not p.can_spend_stamina(swing_cost):
 		get_tree().call_group("hud", "show_toast", "Too tired - rest at the bed!")
 		return
 
-	# Each swing costs stamina and advances in-game time.
-	p.spend_stamina(_stamina_cost())
+	# Each swing costs discounted stamina and advances in-game time.
+	p.spend_stamina(swing_cost)
 	_timemanager().advance_minutes(int(ceil(_mine_minutes())))
-	p.tool_power = maxf(0.5, p.tool_power)
 
-	_progress += p.tool_power
-	durability.apply_damage(p.tool_power)
+	# Mining power scales damage; keep the value sane regardless of DB data.
+	var power := maxf(0.5, p.tool_power)
+	_progress += power
+	durability.apply_damage(power)
 	_refresh_visual()
 
 	if durability.is_depleted():

@@ -12,6 +12,7 @@ def _dump(db: GameDatabase) -> dict:
         "version": db.version,
         "items": [item.model_dump(mode="json") for item in db.items],
         "recipes": [recipe.model_dump(mode="json") for recipe in db.recipes],
+        "tool_tiers": [tier.model_dump(mode="json") for tier in db.tool_tiers],
     }
 
 
@@ -40,6 +41,16 @@ def export_databases(
         encoding="utf-8",
     )
     paths["items_db"] = items_path
+
+    tool_tiers_path = output_dir / "tool_tiers_db.json"
+    tool_tiers_path.write_text(
+        json.dumps(
+            {"version": payload["version"], "tool_tiers": payload["tool_tiers"]},
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    paths["tool_tiers_db"] = tool_tiers_path
 
     recipes_path = output_dir / "recipes_db.json"
     recipes_path.write_text(

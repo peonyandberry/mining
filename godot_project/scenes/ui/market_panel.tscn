@@ -29,6 +29,20 @@ offset_bottom = -12.0
 layout_mode = 2
 text = "Market - live supply & demand prices"
 
+[node name="UpgradeSection" type="VBoxContainer" parent="Panel/VBox"]
+layout_mode = 2
+
+[node name="UpgradeInfoLabel" type="Label" parent="Panel/VBox/UpgradeSection"]
+layout_mode = 2
+text = "Pickaxe: Rusty Pickaxe (tier 1)"
+
+[node name="Buttons" type="HBoxContainer" parent="Panel/VBox/UpgradeSection"]
+layout_mode = 2
+
+[node name="UpgradeButton" type="Button" parent="Panel/VBox/UpgradeSection/Buttons"]
+layout_mode = 2
+text = "Upgrade Pickaxe"
+
 [node name="ItemList" type="ItemList" parent="Panel/VBox"]
 layout_mode = 2
 size_flags_vertical = 3

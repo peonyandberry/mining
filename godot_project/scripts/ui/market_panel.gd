@@ -9,6 +9,8 @@ extends CanvasLayer
 @onready var sell_all_btn: Button = $Panel/VBox/Buttons/SellAllButton
 @onready var buy_coal_btn: Button = $Panel/VBox/Buttons/BuyCoalButton
 @onready var close_btn: Button = $Panel/VBox/Buttons/CloseButton
+@onready var upgrade_info: Label = $Panel/VBox/UpgradeSection/UpgradeInfoLabel
+@onready var upgrade_btn: Button = $Panel/VBox/UpgradeSection/Buttons/UpgradeButton
 
 var _player: Player = null
 var _open := false
@@ -23,6 +25,7 @@ func _ready() -> void:
 	sell_all_btn.pressed.connect(_sell_all)
 	buy_coal_btn.pressed.connect(_buy_coal)
 	close_btn.pressed.connect(close)
+	upgrade_btn.pressed.connect(_on_upgrade_pickaxe)
 
 
 func open(player: Player) -> void:
@@ -30,6 +33,47 @@ func open(player: Player) -> void:
 	_open = true
 	visible = true
 	_rebuild()
+	_refresh_upgrade_info()
+
+
+## Upgrades section: current tier, next tier stats + cost, affordability.
+func _refresh_upgrade_info() -> void:
+	if _player == null:
+		return
+	var tier: Dictionary = _economymanager().get_tool_tier(_player.tool_tier_id)
+	var next: Dictionary = _economymanager().get_next_tool_tier(_player.tool_tier_id)
+	if next.is_empty():
+		upgrade_info.text = "%s (tier %d) - MAX TIER" % [
+			String(tier.get("name", "?")), int(tier.get("tier_level", 1))]
+		upgrade_btn.disabled = true
+		return
+	var materials: Array[String] = []
+	for material: Dictionary in next.get("required_materials", []):
+		materials.append("%dx %s" % [material["quantity"], material["item_id"]])
+	upgrade_info.text = "%s (tier %d, power %.1f, stamina -%d%%)
+Next: %s - %d c + %s" % [
+		String(tier.get("name", "?")), int(tier.get("tier_level", 1)),
+		float(tier.get("mining_power", 1.0)),
+		int(float(tier.get("stamina_discount", 0.0)) * 100.0),
+		String(next.get("name", "?")), int(next.get("upgrade_cost_cash", 0.0)),
+		", ".join(materials) if not materials.is_empty() else "no materials"]
+	upgrade_btn.disabled = not _economymanager().can_upgrade_tool(
+		_player.tool_tier_id, _economymanager().cash, _player.inventory)
+
+
+func _on_upgrade_pickaxe() -> void:
+	if _player == null:
+		return
+	var new_tier: String = _player.purchase_tool_upgrade()
+	if new_tier.is_empty():
+		_flash("Upgrade refused - need cash + materials.")
+	else:
+		var tier: Dictionary = _economymanager().get_tool_tier(new_tier)
+		_flash("Upgraded to %s! (power %.1f, stamina -%d%%)" % [
+			String(tier.get("name", new_tier)),
+			float(tier.get("mining_power", 1.0)),
+			int(float(tier.get("stamina_discount", 0.0)) * 100.0)])
+	_refresh_upgrade_info()
 
 
 func close() -> void:

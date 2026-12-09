@@ -11,6 +11,7 @@ from python_tools.data_pipeline.schemas import (
     ItemDef,
     RecipeDef,
     RecipeIngredient,
+    ToolTierDef,
 )
 
 
@@ -94,4 +95,47 @@ def build_default_database() -> GameDatabase:
         ),
     ]
 
-    return GameDatabase(version=1, items=items, recipes=recipes)
+    return GameDatabase(
+        version=1,
+        items=items,
+        recipes=recipes,
+        tool_tiers=build_tool_tiers(),
+    )
+
+
+def build_tool_tiers() -> list[ToolTierDef]:
+    """Pickaxe upgrade chain: rusty -> copper -> iron -> gold.
+
+    Balance notes (mirrors Godot usage):
+      - mining_power: damage per swing vs ore hardness (rusty = 2.0 baseline).
+      - stamina_discount: fraction off each ore's stamina_cost.
+      - Costs scale so copper is an early goal, gold a mid-game one.
+    """
+    return [
+        ToolTierDef(
+            id="rusty_pickaxe", name="Rusty Pickaxe", tier_level=1,
+            mining_power=2.0, stamina_discount=0.0,
+            upgrade_cost_cash=0.0, required_materials=[],
+        ),
+        ToolTierDef(
+            id="copper_pickaxe", name="Copper Pickaxe", tier_level=2,
+            mining_power=3.5, stamina_discount=0.10,
+            upgrade_cost_cash=150.0,
+            required_materials=[RecipeIngredient(item_id="copper_bar", quantity=3)],
+        ),
+        ToolTierDef(
+            id="iron_pickaxe", name="Iron Pickaxe", tier_level=3,
+            mining_power=5.5, stamina_discount=0.22,
+            upgrade_cost_cash=450.0,
+            required_materials=[
+                RecipeIngredient(item_id="iron_bar", quantity=4),
+                RecipeIngredient(item_id="coal", quantity=2),
+            ],
+        ),
+        ToolTierDef(
+            id="gold_pickaxe", name="Gold Pickaxe", tier_level=4,
+            mining_power=8.5, stamina_discount=0.35,
+            upgrade_cost_cash=1200.0,
+            required_materials=[RecipeIngredient(item_id="gold_bar", quantity=3)],
+        ),
+    ]
