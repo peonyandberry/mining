@@ -21,7 +21,15 @@ var harvested_flag: bool = false
 ## Mining progress accumulated from the player's last hit (0..hardness).
 var _progress: float = 0.0
 
-@onready var _sprite: Polygon2D = $Visual
+@onready var _sprite: Sprite2D = $Sprite
+
+## item_id -> sprite sheet frame (coal=0, copper=1, iron=2, gold=3).
+const ORE_FRAMES := {
+	"coal": 0,
+	"copper_ore": 1,
+	"iron_ore": 2,
+	"gold_ore": 3,
+}
 
 
 func _ready() -> void:
@@ -108,26 +116,14 @@ func reset_for_new_day() -> void:
 func _refresh_visual() -> void:
 	if _sprite == null:
 		return
+	_sprite.frame = ORE_FRAMES.get(item_id, 1)
 	if harvested_flag:
-		_sprite.color = Color(0.16, 0.14, 0.12)  # depleted husk
-		_sprite.scale = Vector2(0.6, 0.6)
+		# Depleted husk: dim + flatten via modulate, frame stays for identity.
+		_sprite.modulate = Color(0.35, 0.32, 0.3, 0.85)
 	else:
+		# Damage darkens the rock gradually as durability drops.
 		var t := durability.ratio()
-		var tint: Color = _ore_tint()
-		_sprite.color = Color(tint.r * t, tint.g * t, tint.b * t)
-
-
-func _ore_tint() -> Color:
-	match item_id:
-		"copper_ore":
-			return Color(0.85, 0.5, 0.3)
-		"iron_ore":
-			return Color(0.7, 0.7, 0.75)
-		"gold_ore":
-			return Color(0.95, 0.8, 0.25)
-		"coal":
-			return Color(0.15, 0.15, 0.17)
-	return Color(0.5, 0.45, 0.4)
+		_sprite.modulate = Color(t, t, t)
 
 
 # --- Persistence ------------------------------------------------------------------

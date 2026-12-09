@@ -7,6 +7,15 @@ extends CharacterBody2D
 
 const MOVE_SPEED := 160.0
 
+# Sprite sheet frames: 0=idle, 1=walk_a, 2=idle_bob, 3=walk_b.
+const FRAME_IDLE := 0
+const FRAME_WALK_A := 1
+const FRAME_IDLE_BOB := 2
+const FRAME_WALK_B := 3
+const WALK_CYCLE: Array[int] = [FRAME_WALK_A, FRAME_IDLE, FRAME_WALK_B, FRAME_IDLE_BOB]
+const ANIM_FPS := 7.0
+const IDLE_FPS := 2.0
+
 ## Current tool mining power (upgradeable in later phases).
 @export var tool_power: float = 2.0
 
@@ -14,13 +23,16 @@ var stamina: float = 100.0
 var max_stamina: float = 100.0
 
 @onready var inventory: InventoryComponent = $Inventory
+@onready var sprite: Sprite2D = $Sprite
 
 var _nearby_interactables: Array[InteractableComponent] = []
+var _anim_time: float = 0.0
 
 
 func _ready() -> void:
 	stamina = max_stamina
 	inventory.owner_name = "player"
+	sprite.frame = FRAME_IDLE
 
 
 func _physics_process(delta: float) -> void:
@@ -28,6 +40,21 @@ func _physics_process(delta: float) -> void:
 	velocity = input * MOVE_SPEED
 	move_and_slide()
 	_update_nearby()
+	_animate_sprite(delta)
+
+
+## Walk cycle (1 -> 0 -> 3 -> 2) while moving, subtle breathing (0 <-> 2)
+## while stationary, and horizontal flip following movement direction.
+func _animate_sprite(delta: float) -> void:
+	var moving := velocity.length_squared() > 1.0
+	if absf(velocity.x) > 1.0:
+		sprite.flip_h = velocity.x < 0.0
+	if moving:
+		_anim_time += delta * ANIM_FPS
+		sprite.frame = WALK_CYCLE[int(_anim_time) % WALK_CYCLE.size()]
+	else:
+		_anim_time += delta * IDLE_FPS
+		sprite.frame = FRAME_IDLE_BOB if int(_anim_time) % 2 == 1 else FRAME_IDLE
 
 
 func _unhandled_input(event: InputEvent) -> void:

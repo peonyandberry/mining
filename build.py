@@ -54,11 +54,24 @@ def _export_data() -> int:
     return 0
 
 
+def _generate_sprites() -> int:
+    from python_tools.asset_processor.pixel_sprites import generate_all_sprites
+
+    created = generate_all_sprites(REPO_ROOT / "godot_project" / "assets" / "sprites")
+    for name, path in created.items():
+        print(f"[SPRITE] {name} -> {path}")
+    return 0
+
+
 # --- Commands -------------------------------------------------------------------
 
 
 def cmd_export(args: argparse.Namespace) -> int:
     return _export_data()
+
+
+def cmd_sprites(args: argparse.Namespace) -> int:
+    return _generate_sprites()
 
 
 def cmd_sim(args: argparse.Namespace) -> int:
@@ -169,6 +182,8 @@ def main() -> int:
 
     sub.add_parser("export", help="export items_db.json / recipes_db.json for Godot")
 
+    sub.add_parser("sprites", help="regenerate pixel art sprite sheets into godot_project/assets/sprites")
+
     p_sim = sub.add_parser("sim", help="run the economy simulation")
     p_sim.add_argument("--days", type=int, default=14)
     p_sim.add_argument("--runs", type=int, default=25)
@@ -188,6 +203,7 @@ def main() -> int:
     args = parser.parse_args()
     return {
         "export": cmd_export,
+        "sprites": cmd_sprites,
         "sim": cmd_sim,
         "test": cmd_test,
         "verify": cmd_verify,

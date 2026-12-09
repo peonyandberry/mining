@@ -1,9 +1,10 @@
-[gd_scene load_steps=8 format=3 uid="uid://entsmeltmc01"]
+[gd_scene load_steps=9 format=3 uid="uid://entsmeltmc01"]
 
 [ext_resource type="Script" path="res://scripts/entities/smelting_machine.gd" id="1"]
 [ext_resource type="PackedScene" path="res://scenes/components/interactable_component.tscn" id="2"]
 [ext_resource type="PackedScene" path="res://scenes/components/inventory_component.tscn" id="3"]
 [ext_resource type="PackedScene" path="res://scenes/components/processor_component.tscn" id="4"]
+[ext_resource type="Texture2D" path="res://assets/sprites/furnace_sheet.png" id="5"]
 
 [sub_resource type="RectangleShape2D" id="shape_machine"]
 size = Vector2(36, 36)
@@ -19,16 +20,11 @@ script = ExtResource("1")
 [node name="Collision" type="CollisionShape2D" parent="."]
 shape = SubResource("shape_machine")
 
-[node name="Visual" type="Polygon2D" parent="."]
-color = Color(0.75, 0.4, 0.2, 1)
-polygon = PackedVector2Array(-18, -18, 18, -18, 18, 14, 12, 20, -12, 20, -18, 14)
-
-[node name="Chimney" type="Polygon2D" parent="."]
-color = Color(0.45, 0.3, 0.25, 1)
-polygon = PackedVector2Array(-6, -30, 6, -30, 6, -18, -6, -18)
-
-[node name="Durability" parent="." instance=ExtResource("3")]
-visible = false
+[node name="Sprite" type="Sprite2D" parent="."]
+texture_filter = 1
+texture = ExtResource("5")
+hframes = 3
+scale = Vector2(3, 3)
 
 [node name="MachineInventory" parent="." instance=ExtResource("3")]
 position = Vector2(0, 0)
