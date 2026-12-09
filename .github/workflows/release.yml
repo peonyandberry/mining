@@ -42,12 +42,14 @@ jobs:
       - name: Import project assets
         run: godot --headless --path godot_project --import --quit
 
+      - name: Create export output directory
+        run: mkdir -p builds
+
       - name: Export Windows Desktop release
         run: |
-          mkdir -p builds
           godot --headless --path godot_project \
             --export-release "Windows Desktop" \
-            "builds/MiningSim_Windows_x64.exe"
+            "$PWD/builds/MiningSim_Windows_x64.exe"
 
       - name: Package zip artifact
         run: |
@@ -55,18 +57,13 @@ jobs:
           cd builds
           zip "MiningSim_${GITHUB_REF_NAME}_Windows_x64.zip" MiningSim_Windows_x64.exe
           mv "MiningSim_${GITHUB_REF_NAME}_Windows_x64.zip" "$GITHUB_WORKSPACE/"
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: "Mining Sim ${{ github.ref_name }}"
           tag_name: ${{ github.ref_name }}
-          body: |
-            Automated release build of Mining Sim (${{ github.ref_name }}).
-
-            Download `MiningSim_${{ github.ref_name }}_Windows_x64.zip`, extract,
-            and run `MiningSim.exe`.
+          body_path: .github/RELEASE_NOTES.md
           files: MiningSim_${{ github.ref_name }}_Windows_x64.zip
           draft: false
           prerelease: false
