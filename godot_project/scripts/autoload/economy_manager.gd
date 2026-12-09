@@ -162,3 +162,28 @@ func recover_prices() -> void:
 ## visible in `--script` runs).
 func _bus() -> Node:
 	return get_node_or_null("/root/EventBus")
+
+
+# --- Persistence -------------------------------------------------------------------
+
+
+func serialize() -> Dictionary:
+	return {
+		"cash": cash,
+		"prices": prices.duplicate(),
+		"daily_sold_volume": _sold_today.duplicate(),
+	}
+
+
+func deserialize(data: Dictionary) -> void:
+	cash = float(data.get("cash", 0.0))
+	var saved_prices: Dictionary = data.get("prices", {})
+	for item_id: String in saved_prices:
+		if prices.has(item_id):
+			prices[item_id] = float(saved_prices[item_id])
+	_sold_today.clear()
+	var sold: Dictionary = data.get("daily_sold_volume", {})
+	for item_id: String in sold:
+		_sold_today[item_id] = int(sold[item_id])
+	_bus().prices_updated.emit(prices.duplicate())
+	_bus().cash_changed.emit(cash)

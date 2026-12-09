@@ -94,6 +94,24 @@ func _emit_tick() -> void:
 	_bus().minute_tick.emit(total_minutes, day, hour, minute)
 
 
+# --- Persistence ---------------------------------------------------------------
+
+
+## Explicit setters for save/load (regular play only mutates via ticking).
+func set_total_minutes(value: int) -> void:
+	total_minutes = maxi(0, value)
+	_accumulator = 0.0
+
+
+func serialize() -> Dictionary:
+	return {"total_minutes": total_minutes}
+
+
+func deserialize(data: Dictionary) -> void:
+	set_total_minutes(int(data.get("total_minutes", 8 * MINUTES_PER_HOUR)))
+	_emit_tick()
+
+
 ## Runtime-resolved signal bus (autoload identifiers are not compile-time
 ## visible in `--script` runs).
 func _bus() -> Node:

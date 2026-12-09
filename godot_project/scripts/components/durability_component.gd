@@ -47,3 +47,17 @@ func repair_to_full() -> void:
 
 func ratio() -> float:
 	return current_durability / max_durability if max_durability > 0.0 else 0.0
+
+
+# --- Persistence ---------------------------------------------------------------
+
+
+func serialize() -> Dictionary:
+	return {"max_durability": max_durability, "current_durability": current_durability}
+
+
+func deserialize(data: Dictionary) -> void:
+	max_durability = maxf(1.0, float(data.get("max_durability", max_durability)))
+	current_durability = clampf(float(data.get("current_durability", max_durability)), 0.0, max_durability)
+	_depleted = current_durability <= 0.0
+	durability_changed.emit(current_durability, max_durability)

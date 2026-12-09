@@ -133,3 +133,16 @@ func transfer_to(target: InventoryComponent, item_id: String, quantity: int = 1)
 ## compile time in `--script` runs, so resolve via /root at runtime.
 func _bus() -> Node:
 	return get_node_or_null("/root/EventBus")
+
+
+# --- Persistence -------------------------------------------------------------
+
+
+func serialize() -> Dictionary:
+	return {"capacity_slots": capacity_slots, "owner_name": owner_name, "items": items.duplicate(true)}
+
+
+func deserialize(data: Dictionary) -> void:
+	capacity_slots = int(data.get("capacity_slots", capacity_slots))
+	items = (data.get("items", {}) as Dictionary).duplicate(true)
+	_bus().inventory_changed.emit(owner_name)

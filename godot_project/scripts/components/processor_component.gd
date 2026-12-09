@@ -22,8 +22,14 @@ var finish_at_minute: int = 0
 ## Output waiting to be collected: item_id -> qty.
 var output_storage: Dictionary = {}
 
-var _machine_id: String = ""
 var _listening: bool = false
+var _machine_id: String = ""
+
+## Settable machine id (used by SmeltingMachine for stable save keys).
+var machine_id: String = "":
+	get: return _machine_id
+	set(value):
+		_machine_id = value
 
 
 ## Unique id used for EventBus machine signals. Auto-generated once.
@@ -169,3 +175,35 @@ func _time() -> Node:
 ## Runtime-resolved EconomyManager (autoload DB access).
 func _db() -> Node:
 	return get_node_or_null("/root/EconomyManager")
+
+
+# --- Persistence ------------------------------------------------------------
+
+
+## State is saved/restored raw (including absolute ticks) so that a batch
+## running before the save finishes correctly after load: on deserialize we
+## run catch_up() against the restored clock, exercising the elapsed-time
+## catch-up path across save/load.
+func serialize() -> Dictionary:
+	return {
+		"machine_id": _machine_id,
+		"machine_type": machine_type,
+		"active_recipe_id": active_recipe_id,
+		"started_at_minute": started_at_minute,
+		"finish_at_minute": finish_at_minute,
+		"output_storage": output_storage.duplicate(true),
+		"input_items": input_inventory.serialize().get("items", {}) if input_inventory != null else {},
+	}
+
+
+func deserialize(data: Dictionary) -> void:
+	_machine_id = String(data.get("machine_id", _machine_id))
+	machine_type = String(data.get("machine_type", machine_type))
+	active_recipe_id = String(data.get("active_recipe_id", ""))
+	started_at_minute = int(data.get("started_at_minute", 0))
+	finish_at_minute = int(data.get("finish_at_minute", 0))
+	output_storage = (data.get("output_storage", {}) as Dictionary).duplicate(true)
+	var saved_items: Dictionary = data.get("input_items", {})
+	if input_inventory != null and not saved_items.is_empty():
+		input_inventory.deserialize({"items": saved_items})
+	catch_up()
