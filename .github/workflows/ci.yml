@@ -2,17 +2,14 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
-    branches: [main]
+    branches: [main, dev]
 
 jobs:
-  python-tests:
-    name: Python pipeline & economy tests
+  python-pipeline:
+    name: Python pipeline & economy
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: .
     steps:
       - uses: actions/checkout@v4
 
@@ -21,36 +18,45 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: python_tools/requirements.txt
+          cache-dependency-path: requirements.txt
 
       - name: Install dependencies
-        run: pip install -r python_tools/requirements.txt
-
-      - name: Regenerate data exports
-        run: python -m python_tools.data_pipeline.export
+        run: pip install -r requirements.txt
 
       - name: Run pytest
-        run: python -m pytest python_tools/tests -q
+        run: python build.py test
 
-      - name: Smoke-run economy simulation
-        run: python -m python_tools.economy_sim.simulate --days 5 --players 10 --mc 1
+      - name: Export game data
+        run: python build.py export
+
+      - name: Verify exported JSON matches the Python SSOT
+        run: git diff --exit-code godot_project/data/
+
+      - name: Economy simulation smoke run
+        run: python build.py sim --days 30 --runs 15
 
       - name: Upload simulation output
         uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: economy-sim-output
           path: python_tools/economy_sim/out/
 
-  godot-validation:
-    name: Godot headless validation
+  godot-headless-tests:
+    name: Godot headless tests
     runs-on: ubuntu-latest
     container:
       image: barichello/godot-ci:4.3
     steps:
       - uses: actions/checkout@v4
 
-      - name: Import project headlessly
+      - name: Import project assets
         run: godot --headless --path godot_project --import --quit
 
-      - name: Check project loads
-        run: godot --headless --path godot_project --quit-after 60
+      - name: Phase 2 smoke test
+        run: |
+          godot --headless --path godot_project --script res://scripts/tests/phase2_smoke_test.gd
+
+      - name: Phase 3 integration test
+        run: |
+          godot --headless --path godot_project --script res://scripts/tests/phase3_integration_test.gd
