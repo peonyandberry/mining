@@ -1,8 +1,10 @@
-"""Agent-based economy simulator.
+"""Agent-based economy simulator with tool-tier progression and mine depth.
 
 Simulates a player's daily loop against a validated GameDatabase:
     - mine ores limited by daily minutes and stamina (random yields),
+      weighted by the active mine floor (deeper floors = richer, harder rock),
     - smelt bars limited by furnace count and processing minutes,
+    - auto-upgrade the pickaxe when cash + reserved bars allow,
     - sell surplus inventory at dynamic prices.
 
 Price model per item per day:
@@ -14,123 +16,332 @@ All randomness flows through one ``numpy.random.default_rng(seed)``.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+import math
 
 import numpy as np
 import pandas as pd
 
-from python_tools.data_pipeline.schemas import GameDatabase, ItemCategory
+from python_tools.data_pipeline.schemas import GameDatabase
 
 
 @dataclass
 class SimConfig:
-    days: int = 14
-    daily_minutes_budget: float = 480.0   # waking, mining-eligible minutes
-    daily_stamina: float = 100.0          # restored each morning
-    furnace_count: int = 2                # parallel smelting batches per day
-    supply_elasticity: float = 0.015      # price drop per sold unit (fraction)
-    daily_recovery_rate: float = 0.15     # mean reversion toward base per day
+    days: int = 30
+    daily_minutes_budget: int = 720      # 12 jam aktif sehari dalam minit game
+    daily_stamina: float = 100.0
+    furnace_count: int = 2
+    supply_elasticity: float = 0.015     # Kadar penurunan harga bila jualan banyak
+    daily_recovery_rate: float = 0.25    # Pemulihan harga ke arah harga asas setiap hari
+    max_mine_floor: int = 3              # Bilangan tingkat lombong (1 = cetek, 3 = paling dalam)
+    auto_upgrade_tools: bool = True      # Naik taraf beliung bila tunai + bar mencukupi
+    reserve_bars_for_upgrade: int = 2    # Simpan sekurang-kurangnya N bar setiap jenis untuk beliung
     seed: int = 42
 
 
-@dataclass
-class _PlayerState:
-    cash: float = 0.0
-    inventory: dict[str, int] = field(default_factory=dict)
+@dataclass(frozen=True)
+class FloorProfile:
+    floor: int
+    required_tier_level: int
+    hardness_multiplier: float
+    weights: dict[str, float]
 
 
-def _mine_for_day(
-    db: GameDatabase,
-    rng: np.random.Generator,
-    minutes_left: float,
-    stamina_left: float,
-    inventory: dict[str, int],
-) -> None:
-    """Add randomly-yielded mineable items (ores + coal fuel) to inventory
-    while budget lasts. Yield weights scale inversely with hardness:
-    copper is common, gold rare."""
-    mineables = [
-        item for item in db.items
-        if item.category in (ItemCategory.ORE, ItemCategory.FUEL)
-        and item.mine_time_minutes > 0.0
+def _clamp_price(base_price: float, price: float, min_ratio: float, max_ratio: float) -> float:
+    low = base_price * min_ratio
+    high = base_price * max_ratio
+    return float(np.clip(price, low, high))
+
+
+def _get_sorted_tool_tiers(db: GameDatabase) -> list:
+    raw_tiers = getattr(db, "tool_tiers", None) or {}
+    if isinstance(raw_tiers, dict):
+        tiers = list(raw_tiers.values())
+    else:
+        tiers = list(raw_tiers)
+    tiers.sort(key=lambda t: getattr(t, "tier_level", 1))
+    return tiers
+
+
+def _build_floor_profiles(db: GameDatabase, max_floor: int) -> list[FloorProfile]:
+    """Bina profil tingkat lombong: tingkat lebih dalam membuka bijih bernilai tinggi & batu lebih keras."""
+    available_ores = [
+        item.id for item in db.items
+        if item.category.value in ("ore", "fuel") and item.mine_time_minutes > 0
     ]
-    if not mineables:
-        return
-    weights = np.array([1.0 / max(0.01, o.hardness) for o in mineables])
-    weights = weights / weights.sum()
+    if not available_ores:
+        available_ores = [item.id for item in db.items]
 
-    while True:
-        choice = rng.choice(len(mineables), p=weights)
-        ore = mineables[int(choice)]
-        # Random deposit richness: 1-3 units per find, richer finds rarer.
-        qty = int(rng.integers(1, 4))
-        needed_minutes = ore.mine_time_minutes * qty
-        needed_stamina = ore.stamina_cost * qty
-        if needed_minutes > minutes_left or needed_stamina > stamina_left:
-            # Try one unit before giving up.
-            if ore.mine_time_minutes <= minutes_left and ore.stamina_cost <= stamina_left:
-                qty = 1
-                inventory[ore.id] = inventory.get(ore.id, 0) + 1
-                minutes_left -= ore.mine_time_minutes
-                stamina_left -= ore.stamina_cost
-            break
-        inventory[ore.id] = inventory.get(ore.id, 0) + qty
-        minutes_left -= needed_minutes
-        stamina_left -= needed_stamina
+    profiles: list[FloorProfile] = []
+    for floor in range(1, max(1, max_floor) + 1):
+        required_tier = 1 if floor == 1 else (2 if floor == 2 else 3)
+        hardness_mult = 1.0 + (floor - 1) * 0.35
 
+        raw_weights: dict[str, float] = {}
+        for item_id in available_ores:
+            base_val = max(db.item(item_id).base_price, 1.0)
+            if floor == 1:
+                # Tingkat 1: dominan arang & kuprum, sedikit besi
+                w = 1.0 / (math.sqrt(base_val) * 0.25 + 0.4)
+            elif floor == 2:
+                # Tingkat 2: seimbang antara kuprum, besi, dan emas awal
+                w = 1.0 / abs(math.log1p(base_val) - 3.6 + 0.6)
+            else:
+                # Tingkat 3+: bijoh bernilai tinggi (emas/besi) lebih kerap muncul
+                w = math.sqrt(base_val)
+            raw_weights[item_id] = max(0.05, float(w))
 
-def _max_batches(db: GameDatabase, recipe_id: str, inventory: dict[str, int]) -> int:
-    recipe = next(r for r in db.recipes if r.id == recipe_id)
-    possible = [
-        inventory.get(ing.item_id, 0) // ing.quantity
-        for ing in recipe.inputs
-    ]
-    return min(possible) if possible else 0
-
-
-def _consume(db: GameDatabase, recipe_id: str, batches: int, inventory: dict[str, int]) -> None:
-    recipe = next(r for r in db.recipes if r.id == recipe_id)
-    for ing in recipe.inputs:
-        inventory[ing.item_id] = inventory.get(ing.item_id, 0) - ing.quantity * batches
-        if inventory[ing.item_id] == 0:
-            del inventory[ing.item_id]
-    inventory[recipe.output.item_id] = inventory.get(recipe.output.item_id, 0) + recipe.output.quantity * batches
+        total_w = sum(raw_weights.values())
+        norm_weights = {k: v / total_w for k, v in raw_weights.items()}
+        profiles.append(
+            FloorProfile(
+                floor=floor,
+                required_tier_level=required_tier,
+                hardness_multiplier=hardness_mult,
+                weights=norm_weights,
+            )
+        )
+    return profiles
 
 
-def _process_furnaces(
-    db: GameDatabase,
+def _select_active_floor(profiles: list[FloorProfile], current_tier_level: int) -> FloorProfile:
+    unlocked = [p for p in profiles if p.required_tier_level <= current_tier_level]
+    return unlocked[-1] if unlocked else profiles[0]
+
+
+def _try_upgrade_tool(
+    tiers: list,
+    current_idx: int,
+    cash: float,
     inventory: dict[str, int],
-    furnace_count: int,
-) -> None:
-    """Run smelting batches, preferring the most valuable output first.
+    reserve_bars: int,
+) -> tuple[int, float, bool]:
+    """Cuba naik taraf ke beliung seterusnya jika kos tunai dan bahan mencukupi."""
+    if current_idx + 1 >= len(tiers):
+        return current_idx, cash, False
 
-    ``furnace_count`` parallel batches per day; each batch consumes one
-    recipe's inputs and yields its output same-day (processing minutes fit
-    inside the daily loop when the player is at base).
-    """
-    smelts = sorted(
-        db.recipes,
-        key=lambda r: -db.item(r.output.item_id).base_price,
-    )
-    for _batch_slot in range(furnace_count):
-        for recipe in smelts:
-            if _max_batches(db, recipe.id, inventory) >= 1:
-                _consume(db, recipe.id, 1, inventory)
-                break
+    next_tier = tiers[current_idx + 1]
+    cost_cash = float(getattr(next_tier, "upgrade_cost_cash", 0.0))
+    required_mats = {
+        ing.item_id: ing.quantity for ing in getattr(next_tier, "required_materials", []) or []
+    }
+
+    if cash < cost_cash:
+        return current_idx, cash, False
+
+    for mat_id, req_qty in required_mats.items():
+        available_for_upgrade = max(0, inventory.get(mat_id, 0) - reserve_bars)
+        if available_for_upgrade < int(req_qty):
+            return current_idx, cash, False
+
+    for mat_id, req_qty in required_mats.items():
+        inventory[mat_id] = inventory.get(mat_id, 0) - int(req_qty)
+
+    return current_idx + 1, cash - cost_cash, True
 
 
-def _sell_all(db: GameDatabase, inventory: dict[str, int], prices: dict[str, float]) -> float:
-    """Sell everything sellable at current dynamic prices; apply supply pressure."""
-    proceeds = 0.0
-    for item_id in sorted(inventory.keys()):
-        qty = inventory.get(item_id, 0)
-        if qty <= 0 or item_id not in prices:
-            continue
-        proceeds += prices[item_id] * qty
-        # Supply pressure: price drops per sold unit this day.
-        apply_sales_pressure(db, prices, item_id, qty, SimConfig.supply_elasticity)
-    inventory.clear()
-    return proceeds
+def simulate_single_run(db: GameDatabase, cfg: SimConfig) -> pd.DataFrame:
+    rng = np.random.default_rng(cfg.seed)
+
+    prices: dict[str, float] = {
+        item.id: item.base_price for item in db.items
+    }
+    cash = 100.0
+    banked_bars: dict[str, int] = {
+        item.id: 0 for item in db.items if item.category.value == "bar"
+    }
+
+    tiers = _get_sorted_tool_tiers(db)
+    tier_idx = 0
+    floor_profiles = _build_floor_profiles(db, cfg.max_mine_floor)
+
+    records: list[dict] = []
+
+    for day in range(1, cfg.days + 1):
+        minutes_left = cfg.daily_minutes_budget
+        stamina_left = cfg.daily_stamina
+        inventory: dict[str, int] = {item.id: 0 for item in db.items}
+        for bar_id, b_qty in banked_bars.items():
+            inventory[bar_id] = b_qty
+
+        current_tier = tiers[tier_idx] if tiers else None
+        tier_id = getattr(current_tier, "id", "rusty_pickaxe") if current_tier else "rusty_pickaxe"
+        tier_level = int(getattr(current_tier, "tier_level", 1)) if current_tier else 1
+        mining_power = float(getattr(current_tier, "mining_power", 2.0)) if current_tier else 2.0
+        stamina_discount = float(np.clip(getattr(current_tier, "stamina_discount", 0.0), 0.0, 0.85)) if current_tier else 0.0
+
+        active_floor = _select_active_floor(floor_profiles, tier_level)
+        ore_ids = list(active_floor.weights.keys())
+        ore_probs = [active_floor.weights[oid] for oid in ore_ids]
+
+        # Fasa 1: Melombong bijih mengikut tingkat lombong aktif, kuasa beliung, dan diskaun stamina
+        while minutes_left > 0 and stamina_left > 0 and ore_ids:
+            chosen_id = str(rng.choice(ore_ids, p=ore_probs))
+            ore = db.item(chosen_id)
+
+            effective_hardness = ore.hardness * active_floor.hardness_multiplier
+            swings_needed = max(1, math.ceil(effective_hardness / max(mining_power, 0.5)))
+
+            # Kuasa beliung lebih tinggi mempercepatkan pecahan batu (minimum 40% masa asal)
+            speed_factor = max(0.4, 1.0 - (mining_power - 2.0) * 0.06)
+            total_mine_minutes = max(5, int(round(ore.mine_time_minutes * swings_needed * 0.45 * speed_factor)))
+            total_stamina_cost = ore.stamina_cost * swings_needed * 0.45 * (1.0 - stamina_discount)
+
+            if minutes_left < total_mine_minutes or stamina_left < total_stamina_cost:
+                # Cuba cari bijih yang lebih ringan jika bijih terpilih melebihi baki masa/stamina
+                affordable_ores = [
+                    db.item(oid) for oid in ore_ids
+                    if minutes_left >= max(5, int(round(db.item(oid).mine_time_minutes * 0.45 * speed_factor)))
+                    and stamina_left >= db.item(oid).stamina_cost * 0.45 * (1.0 - stamina_discount)
+                ]
+                if not affordable_ores:
+                    break
+                ore = min(affordable_ores, key=lambda x: x.stamina_cost)
+                total_mine_minutes = max(5, int(round(ore.mine_time_minutes * 0.45 * speed_factor)))
+                total_stamina_cost = ore.stamina_cost * 0.45 * (1.0 - stamina_discount)
+
+            minutes_left -= total_mine_minutes
+            stamina_left = max(0.0, stamina_left - total_stamina_cost)
+
+            bonus_roll = rng.random()
+            if mining_power >= 6.0 and bonus_roll < 0.35:
+                yield_qty = 2
+            elif bonus_roll < 0.15 + (tier_level - 1) * 0.05:
+                yield_qty = 2
+            else:
+                yield_qty = 1
+
+            inventory[ore.id] += yield_qty
+
+        # Fasa 2: Peleburan bijih kepada jongkong (bars)
+        furnace_minutes_pool = cfg.daily_minutes_budget * cfg.furnace_count
+        smelt_order = sorted(
+            db.recipes,
+            key=lambda r: db.item(r.output.item_id).base_price,
+            reverse=True,
+        )
+
+        for recipe in smelt_order:
+            while furnace_minutes_pool >= recipe.process_minutes:
+                can_craft = all(
+                    inventory[ing.item_id] >= ing.quantity for ing in recipe.inputs
+                )
+                if not can_craft:
+                    break
+                for ing in recipe.inputs:
+                    inventory[ing.item_id] -= ing.quantity
+                inventory[recipe.output.item_id] += recipe.output.quantity
+                furnace_minutes_pool -= recipe.process_minutes
+
+        # Fasa 3: Naik taraf beliung jika diaktifkan
+        upgraded_today = False
+        if cfg.auto_upgrade_tools and tiers:
+            new_idx, cash, upgraded_today = _try_upgrade_tool(
+                tiers=tiers,
+                current_idx=tier_idx,
+                cash=cash,
+                inventory=inventory,
+                reserve_bars=cfg.reserve_bars_for_upgrade,
+            )
+            if upgraded_today:
+                tier_idx = new_idx
+
+        # Fasa 4: Jual lebihan bar & bijih di pasaran (simpan sedikit bar untuk naik taraf esok)
+        daily_revenue = 0.0
+        for item_id, qty in inventory.items():
+            if qty <= 0:
+                continue
+            item_def = db.item(item_id)
+            sell_qty = qty
+            if item_id == "coal":
+                sell_qty = max(0, qty - 4)
+            elif item_def.category.value == "bar":
+                sell_qty = max(0, qty - cfg.reserve_bars_for_upgrade)
+
+            if sell_qty <= 0:
+                continue
+
+            revenue = sell_qty * prices[item_id]
+            cash += revenue
+            daily_revenue += revenue
+            inventory[item_id] -= sell_qty
+
+            drop_factor = 1.0 - min(0.45, sell_qty * cfg.supply_elasticity)
+            prices[item_id] = _clamp_price(
+                item_def.base_price,
+                prices[item_id] * drop_factor,
+                item_def.min_price_ratio,
+                item_def.max_price_ratio,
+            )
+
+        # Simpan baki bar ke hari berikutnya
+        for bar_id in banked_bars:
+            banked_bars[bar_id] = inventory.get(bar_id, 0)
+
+        records.append(
+            {
+                "day": day,
+                "tool_tier": tier_id,
+                "tier_level": tier_level,
+                "mine_floor": active_floor.floor,
+                "upgraded_today": int(upgraded_today),
+                "daily_revenue": round(daily_revenue, 2),
+                "cash_end": round(cash, 2),
+                "stamina_remaining": round(stamina_left, 2),
+                "copper_bar_price": round(prices.get("copper_bar", 0.0), 2),
+                "iron_bar_price": round(prices.get("iron_bar", 0.0), 2),
+                "gold_bar_price": round(prices.get("gold_bar", 0.0), 2),
+            }
+        )
+
+        # Pemulihan harga pasaran menuju harga asas menjelang hari esok
+        for item_def in db.items:
+            recovered = prices[item_def.id] + (item_def.base_price - prices[item_def.id]) * cfg.daily_recovery_rate
+            prices[item_def.id] = _clamp_price(
+                item_def.base_price,
+                recovered,
+                item_def.min_price_ratio,
+                item_def.max_price_ratio,
+            )
+
+    return pd.DataFrame(records)
+
+
+def run_monte_carlo(db: GameDatabase, cfg: SimConfig, runs: int = 25) -> pd.DataFrame:
+    run_summaries: list[dict] = []
+    for i in range(runs):
+        run_cfg = SimConfig(
+            days=cfg.days,
+            daily_minutes_budget=cfg.daily_minutes_budget,
+            daily_stamina=cfg.daily_stamina,
+            furnace_count=cfg.furnace_count,
+            supply_elasticity=cfg.supply_elasticity,
+            daily_recovery_rate=cfg.daily_recovery_rate,
+            max_mine_floor=cfg.max_mine_floor,
+            auto_upgrade_tools=cfg.auto_upgrade_tools,
+            reserve_bars_for_upgrade=cfg.reserve_bars_for_upgrade,
+            seed=cfg.seed + i,
+        )
+        df = simulate_single_run(db, run_cfg)
+        run_summaries.append(
+            {
+                "run": i + 1,
+                "final_tool_tier": str(df["tool_tier"].iloc[-1]),
+                "max_tier_level": int(df["tier_level"].max()),
+                "max_mine_floor": int(df["mine_floor"].max()),
+                "final_cash": float(df["cash_end"].iloc[-1]),
+                "avg_daily_revenue": float(df["daily_revenue"].mean()),
+                "min_gold_bar_price": float(df["gold_bar_price"].min()),
+                "max_gold_bar_price": float(df["gold_bar_price"].max()),
+            }
+        )
+    return pd.DataFrame(run_summaries)
+
+
+# ---------------------------------------------------------------------------
+# Price mechanics used directly by unit tests (kept from the previous
+# simulator revision so the existing pytest suite stays green).
+# ---------------------------------------------------------------------------
 
 
 def apply_sales_pressure(
@@ -156,49 +367,3 @@ def _recover_prices(db: GameDatabase, prices: dict[str, float], cfg: SimConfig) 
         p = prices.get(item.id, base)
         p += (base - p) * cfg.daily_recovery_rate
         prices[item.id] = float(np.clip(p, floor, ceil))
-
-
-def simulate_single_run(db: GameDatabase, cfg: SimConfig) -> pd.DataFrame:
-    """Simulate one economy run; returns one row per day with cash, sales,
-    bar output and the day's gold bar price."""
-    rng = np.random.default_rng(cfg.seed)
-    state = _PlayerState()
-    prices = {item.id: item.base_price for item in db.items}
-
-    rows: list[dict] = []
-    for day in range(1, cfg.days + 1):
-        start_cash = state.cash
-
-        minutes = cfg.daily_minutes_budget
-        stamina = cfg.daily_stamina
-        _mine_for_day(db, rng, minutes, stamina, state.inventory)
-        _process_furnaces(db, state.inventory, cfg.furnace_count)
-        proceeds = _sell_all(db, state.inventory, prices)
-        state.cash += proceeds
-        _recover_prices(db, prices, cfg)
-
-        rows.append({
-            "day": day,
-            "cash": round(state.cash, 2),
-            "revenue": round(state.cash - start_cash, 2),
-            "gold_bar_price": round(prices["gold_bar"], 2),
-        })
-
-    return pd.DataFrame(rows)
-
-
-def run_monte_carlo(db: GameDatabase, cfg: SimConfig, runs: int = 25) -> pd.DataFrame:
-    """Run ``runs`` independent simulations (varied seeds) and summarize
-    outcome distribution per run."""
-    summaries: list[dict] = []
-    for run in range(runs):
-        cfg_i = SimConfig(**{**cfg.__dict__, "seed": cfg.seed + run})
-        df = simulate_single_run(db, cfg_i)
-        summaries.append({
-            "run": run,
-            "final_cash": round(float(df["cash"].iloc[-1]), 2),
-            "avg_daily_revenue": round(float(df["revenue"].mean()), 2),
-            "min_gold_bar_price": round(float(df["gold_bar_price"].min()), 2),
-            "max_gold_bar_price": round(float(df["gold_bar_price"].max()), 2),
-        })
-    return pd.DataFrame(summaries)

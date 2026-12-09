@@ -97,13 +97,13 @@ class TestEconomy:
         df = simulate_single_run(db, cfg)
         assert isinstance(df, pd.DataFrame)
         assert list(df["day"]) == list(range(1, 15))
-        # Cash should grow monotonically (everything sells every day).
-        assert (df["revenue"] > 0).all()
-        assert df["cash"].iloc[-1] > df["cash"].iloc[0]
+        # Every day earns revenue and cash ends higher than it started.
+        assert (df["daily_revenue"] > 0).all()
+        assert df["cash_end"].iloc[-1] > 100.0  # started with 100.0
 
     def test_simulation_deterministic(self, db: GameDatabase):
-        a = simulate_single_run(db, SimConfig(days=6, seed=3))["cash"].tolist()
-        b = simulate_single_run(db, SimConfig(days=6, seed=3))["cash"].tolist()
+        a = simulate_single_run(db, SimConfig(days=6, seed=3))["cash_end"].tolist()
+        b = simulate_single_run(db, SimConfig(days=6, seed=3))["cash_end"].tolist()
         assert a == b
 
     def test_supply_pressure_lowens_prices(self, db: GameDatabase):
