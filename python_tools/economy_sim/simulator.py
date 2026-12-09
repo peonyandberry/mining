@@ -104,6 +104,11 @@ def _build_floor_profiles(db: GameDatabase, max_floor: int) -> list[FloorProfile
     return profiles
 
 
+def prio_is_upgrade(recipe, next_tier_materials: dict[str, int]) -> bool:
+    """Resipi ini keutamaan naik taraf jika outputnya ialah bahan naik taraf."""
+    return next_tier_materials.get(recipe.output.item_id, 0) > 0
+
+
 def _select_active_floor(profiles: list[FloorProfile], current_tier_level: int) -> FloorProfile:
     unlocked = [p for p in profiles if p.required_tier_level <= current_tier_level]
     return unlocked[-1] if unlocked else profiles[0]
@@ -171,8 +176,24 @@ def simulate_single_run(db: GameDatabase, cfg: SimConfig) -> pd.DataFrame:
         stamina_discount = float(np.clip(getattr(current_tier, "stamina_discount", 0.0), 0.0, 0.85)) if current_tier else 0.0
 
         active_floor = _select_active_floor(floor_profiles, tier_level)
-        ore_ids = list(active_floor.weights.keys())
-        ore_probs = [active_floor.weights[oid] for oid in ore_ids]
+        # Bahan beliung seterusnya dikira awal untuk lombong bersasar (lihat Fasa 1).
+        next_tier = tiers[tier_idx + 1] if (cfg.auto_upgrade_tools and tier_idx + 1 < len(tiers)) else None
+        next_tier_materials: dict[str, int] = {}
+        if next_tier is not None:
+            for mat in getattr(next_tier, "required_materials", None) or []:
+                m_id = getattr(mat, "item_id", None) or (mat.get("item_id") if isinstance(mat, dict) else None)
+                m_qty = getattr(mat, "quantity", None) or (mat.get("quantity") if isinstance(mat, dict) else 0)
+                if m_id:
+                    next_tier_materials[str(m_id)] = int(m_qty)
+        # Lombong bersasar: tiup berat coal jika beliung seterusnya perlukan coal
+        # (lombong tingkat 2 mempunyai berat coal rendah, menyebabkan kebuluran coal).
+        effective_weights = dict(active_floor.weights)
+        coal_need = next_tier_materials.get("coal", 0)
+        if coal_need > 0 and "coal" in effective_weights:
+            effective_weights["coal"] = effective_weights["coal"] * (2.0 + coal_need)
+        total_eff = sum(effective_weights.values())
+        ore_ids = list(effective_weights.keys())
+        ore_probs = [effective_weights[oid] / total_eff for oid in ore_ids]
 
         # Fasa 1: Melombong bijih mengikut tingkat lombong aktif, kuasa beliung, dan diskaun stamina
         while minutes_left > 0 and stamina_left > 0 and ore_ids:
@@ -213,20 +234,40 @@ def simulate_single_run(db: GameDatabase, cfg: SimConfig) -> pd.DataFrame:
 
             inventory[ore.id] += yield_qty
 
-        # Fasa 2: Peleburan bijih kepada jongkong (bars)
+        # Fasa 2: Peleburan bijih kepada jongkong (utamakan bar untuk beliung seterusnya)
         furnace_minutes_pool = cfg.daily_minutes_budget * cfg.furnace_count
         smelt_order = sorted(
             db.recipes,
-            key=lambda r: db.item(r.output.item_id).base_price,
+            key=lambda r: (
+                1 if next_tier_materials.get(r.output.item_id, 0) > 0 else 0,
+                db.item(r.output.item_id).base_price,
+            ),
             reverse=True,
         )
 
         for recipe in smelt_order:
+            # Cap bar jongkong bahan naik taraf pada jumlah diperlukan + rizik
+            # supaya coal tidak habis dibakar untuk bar berlebihan.
+            upgrade_target = next_tier_materials.get(recipe.output.item_id, 0)
+            upgrade_cap = (
+                upgrade_target + cfg.reserve_bars_for_upgrade
+                if upgrade_target > 0
+                else None
+            )
             while furnace_minutes_pool >= recipe.process_minutes:
                 can_craft = all(
                     inventory[ing.item_id] >= ing.quantity for ing in recipe.inputs
                 )
                 if not can_craft:
+                    break
+                if upgrade_cap is not None and inventory[recipe.output.item_id] >= upgrade_cap:
+                    break
+                # Lindungi coal untuk naik taraf: resipi bukan keutamaan berhenti
+                # jika coal yang ada diperlukan untuk bahan naik taraf seterusnya.
+                needs_coal = any(ing.item_id == "coal" for ing in recipe.inputs)
+                if needs_coal and inventory.get("coal", 0) <= next_tier_materials.get("coal", 0):
+                    # Berhenti jika coal tinggal hanya untuk rizik naik taraf -
+                    # termasuk resipi keutamaan (jangan makan rizik sendiri).
                     break
                 for ing in recipe.inputs:
                     inventory[ing.item_id] -= ing.quantity
@@ -247,6 +288,8 @@ def simulate_single_run(db: GameDatabase, cfg: SimConfig) -> pd.DataFrame:
                 tier_idx = new_idx
 
         # Fasa 4: Jual lebihan bar & bijih di pasaran (simpan sedikit bar untuk naik taraf esok)
+        # Simpan bahan untuk naik taraf seterusnya: coal diperlukan oleh kebanyakan resipi jongkong.
+        coal_keep = 4 + (next_tier_materials.get("coal", 0) if next_tier is not None else 0)
         daily_revenue = 0.0
         for item_id, qty in inventory.items():
             if qty <= 0:
@@ -254,7 +297,7 @@ def simulate_single_run(db: GameDatabase, cfg: SimConfig) -> pd.DataFrame:
             item_def = db.item(item_id)
             sell_qty = qty
             if item_id == "coal":
-                sell_qty = max(0, qty - 4)
+                sell_qty = max(0, qty - coal_keep)
             elif item_def.category.value == "bar":
                 sell_qty = max(0, qty - cfg.reserve_bars_for_upgrade)
 
