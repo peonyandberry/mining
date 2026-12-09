@@ -90,9 +90,14 @@ func _build_surface() -> void:
 	(_mine_entrance.get_node("Visual") as Polygon2D).color = Color(0.35, 0.3, 0.3)
 	_surface.add_child(_mine_entrance)
 
-	# Player.
+	# Player (with a follow camera so the world is always visible).
 	player = PLAYER_SCENE.instantiate()
 	player.position = Vector2(-100, 0)
+	var cam := Camera2D.new()
+	cam.name = "FollowCamera"
+	cam.zoom = Vector2(2.0, 2.0)
+	player.add_child(cam)
+	cam.make_current()
 	_surface.add_child(player)
 
 
