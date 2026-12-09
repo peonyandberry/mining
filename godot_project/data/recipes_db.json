@@ -1,158 +1,62 @@
 {
-  "smelt_copper": {
-    "id": "smelt_copper",
-    "name": "Smelt Copper Bar",
-    "refinery": "furnace",
-    "inputs": {
-      "copper_ore": 2,
-      "coal": 1
+  "version": 1,
+  "recipes": [
+    {
+      "id": "smelt_copper_bar",
+      "machine_type": "furnace",
+      "inputs": [
+        {
+          "item_id": "copper_ore",
+          "quantity": 2
+        },
+        {
+          "item_id": "coal",
+          "quantity": 1
+        }
+      ],
+      "output": {
+        "item_id": "copper_bar",
+        "quantity": 1
+      },
+      "process_minutes": 90.0
     },
-    "output": "copper_bar",
-    "output_qty": 1,
-    "process_seconds": 40.0
-  },
-  "smelt_bronze": {
-    "id": "smelt_bronze",
-    "name": "Smelt Bronze Bar",
-    "refinery": "furnace",
-    "inputs": {
-      "copper_ore": 2,
-      "tin_ore": 1,
-      "coal": 1
+    {
+      "id": "smelt_iron_bar",
+      "machine_type": "furnace",
+      "inputs": [
+        {
+          "item_id": "iron_ore",
+          "quantity": 3
+        },
+        {
+          "item_id": "coal",
+          "quantity": 2
+        }
+      ],
+      "output": {
+        "item_id": "iron_bar",
+        "quantity": 1
+      },
+      "process_minutes": 120.0
     },
-    "output": "bronze_bar",
-    "output_qty": 2,
-    "process_seconds": 55.0
-  },
-  "smelt_iron": {
-    "id": "smelt_iron",
-    "name": "Smelt Iron Bar",
-    "refinery": "furnace",
-    "inputs": {
-      "iron_ore": 3,
-      "coal": 1
-    },
-    "output": "iron_bar",
-    "output_qty": 1,
-    "process_seconds": 60.0
-  },
-  "smelt_steel": {
-    "id": "smelt_steel",
-    "name": "Smelt Steel Bar",
-    "refinery": "furnace",
-    "inputs": {
-      "iron_bar": 2,
-      "coal": 2
-    },
-    "output": "steel_bar",
-    "output_qty": 1,
-    "process_seconds": 90.0
-  },
-  "smelt_silver": {
-    "id": "smelt_silver",
-    "name": "Smelt Silver Bar",
-    "refinery": "furnace",
-    "inputs": {
-      "silver_ore": 3,
-      "coal": 1
-    },
-    "output": "silver_bar",
-    "output_qty": 1,
-    "process_seconds": 80.0
-  },
-  "smelt_gold": {
-    "id": "smelt_gold",
-    "name": "Smelt Gold Bar",
-    "refinery": "furnace",
-    "inputs": {
-      "gold_ore": 3,
-      "coal": 2
-    },
-    "output": "gold_bar",
-    "output_qty": 1,
-    "process_seconds": 110.0
-  },
-  "smelt_mystal": {
-    "id": "smelt_mystal",
-    "name": "Smelt Mystal Ingot",
-    "refinery": "furnace",
-    "inputs": {
-      "mystal_ore": 4,
-      "coal": 3
-    },
-    "output": "mystal_ingot",
-    "output_qty": 1,
-    "process_seconds": 150.0
-  },
-  "crush_gravel": {
-    "id": "crush_gravel",
-    "name": "Crush Rock Waste",
-    "refinery": "crusher",
-    "inputs": {
-      "copper_ore": 1,
-      "tin_ore": 1
-    },
-    "output": "crushed_gravel",
-    "output_qty": 3,
-    "process_seconds": 25.0
-  },
-  "polish_gem": {
-    "id": "polish_gem",
-    "name": "Polish Rough Gem",
-    "refinery": "workbench",
-    "inputs": {
-      "rough_gem": 1
-    },
-    "output": "polished_gem",
-    "output_qty": 1,
-    "process_seconds": 70.0
-  },
-  "craft_pickaxe_copper": {
-    "id": "craft_pickaxe_copper",
-    "name": "Craft Copper Pickaxe",
-    "refinery": "workbench",
-    "inputs": {
-      "copper_bar": 3,
-      "tin_ore": 2
-    },
-    "output": "pickaxe_copper",
-    "output_qty": 1,
-    "process_seconds": 120.0
-  },
-  "craft_pickaxe_iron": {
-    "id": "craft_pickaxe_iron",
-    "name": "Craft Iron Pickaxe",
-    "refinery": "workbench",
-    "inputs": {
-      "iron_bar": 4,
-      "coal": 2
-    },
-    "output": "pickaxe_iron",
-    "output_qty": 1,
-    "process_seconds": 120.0
-  },
-  "craft_pickaxe_steel": {
-    "id": "craft_pickaxe_steel",
-    "name": "Craft Steel Pickaxe",
-    "refinery": "workbench",
-    "inputs": {
-      "steel_bar": 4,
-      "silver_ore": 2
-    },
-    "output": "pickaxe_steel",
-    "output_qty": 1,
-    "process_seconds": 120.0
-  },
-  "craft_pickaxe_mystal": {
-    "id": "craft_pickaxe_mystal",
-    "name": "Craft Mystal Pickaxe",
-    "refinery": "workbench",
-    "inputs": {
-      "mystal_ingot": 3,
-      "void_shard": 1
-    },
-    "output": "pickaxe_mystal",
-    "output_qty": 1,
-    "process_seconds": 120.0
-  }
+    {
+      "id": "smelt_gold_bar",
+      "machine_type": "furnace",
+      "inputs": [
+        {
+          "item_id": "gold_ore",
+          "quantity": 3
+        },
+        {
+          "item_id": "coal",
+          "quantity": 2
+        }
+      ],
+      "output": {
+        "item_id": "gold_bar",
+        "quantity": 1
+      },
+      "process_minutes": 180.0
+    }
+  ]
 }
