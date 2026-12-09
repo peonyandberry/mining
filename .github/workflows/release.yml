@@ -61,7 +61,16 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/builds"
           godot --headless --path "$GITHUB_WORKSPACE/godot_project" \n            --export-release "Windows Desktop" \n            "$GITHUB_WORKSPACE/builds/MiningSim_Windows_x64.exe"
           test -f "$GITHUB_WORKSPACE/builds/MiningSim_Windows_x64.exe" || {
-            echo "::error::Export produced no exe - see export.log artifact"; exit 1; }
+            echo "::error::Export produced no exe"; exit 1; }
+      - name: Show export log in step summary
+        if: always()
+        run: |
+          {
+            echo "### Export log"
+            echo '```'
+            cat export.log 2>/dev/null || echo "(export.log missing)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload export log for debugging
         if: always()
